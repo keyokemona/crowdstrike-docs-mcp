@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+
+# Credentials, Cookies & Local Profile (CRITICAL: Never commit SSO sessions)
+.crowdstrike-docs-mcp/
+session.json
+chrome-profile/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDEs
+.vscode/
+.idea/
+
+# Temporary / Scratch
+scratch/
+tmp/
