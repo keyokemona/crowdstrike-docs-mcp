@@ -37,6 +37,16 @@ Always use the `crowdstrike-docs` MCP server tools (or its CLI helper if the MCP
 7. **`get_api_endpoint_spec`**
    - Retrieves the complete Swagger specification for any specific Falcon API endpoint (by `operation_id` or `path` + `method`), returning the instance-specific URL (`fullEndpointUrl`), Swagger deep link (`swaggerUrl`), query/path/body parameters, FQL filter fields (`fqlFilterFields`), JSON request body payload templates (`payloadTemplates`), ready-to-run code snippets (`curl`, `FalconPy`, `TypeScript fetch`), and correlated `docs.crowdstrike.com` API Reference articles.
    - For deep API & external automation tasks, also activate the **`crowdstrike-api-expert`** skill (`.agents/skills/crowdstrike-api-expert/SKILL.md`).
+8. **`support_auth_status`**
+   - Checks if the user is authenticated in the CrowdStrike Customer Center / Support Portal (`https://supportportal.crowdstrike.com`) and returns active user display name and case counts.
+9. **`support_list_cases`**
+   - Lists support cases of the logged-in user from the Support Portal, supporting filtering by status (`'All'`, `'Open'`, `'New'`, `'Closed'`) and keyword search.
+10. **`support_get_case`**
+    - Retrieves complete details, priority, product area, topic, and the full chronological thread of comments and messages for a specific case (by case number e.g. `'02474092'` or Salesforce record ID).
+11. **`support_search_kb`**
+    - Searches the official Support Portal Knowledge Base (Coveo Quantic) for Tech Alerts, Release Notes, KBs, How-To Articles, and Q&A.
+12. **`support_get_article`**
+    - Retrieves full article content and Tech Alerts from `supportportal.crowdstrike.com/s/article/...` converted into clean GitHub-Flavored Markdown.
 
 ---
 

@@ -378,7 +378,7 @@ export class SessionManager {
     }
   }
 
-  private findChromeExecutable(): string {
+  public findChromeExecutable(): string {
     const candidates =
       process.platform === "win32"
         ? [

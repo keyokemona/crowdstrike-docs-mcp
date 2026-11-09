@@ -9,10 +9,12 @@ import { SessionManager } from "./session.js";
 import { CrowdStrikeDocsClient } from "./client.js";
 import { CROWDSTRIKE_TOPICS } from "./topics.js";
 import { SwaggerCatalogManager, resolveCloudEnvironment } from "./swagger.js";
+import { SupportPortalClient } from "./supportClient.js";
 
 const sessionManager = new SessionManager();
 const client = new CrowdStrikeDocsClient(sessionManager);
 const swaggerManager = new SwaggerCatalogManager();
+const supportClient = new SupportPortalClient(sessionManager);
 
 const server = new Server(
   {
@@ -231,6 +233,88 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
                 "Automatically search docs.crowdstrike.com for official API Reference articles documenting this endpoint (default: true)."
             }
           }
+        }
+      },
+      {
+        name: "support_auth_status",
+        description:
+          "Check if the user is authenticated in the CrowdStrike Support Portal / Customer Center (supportportal.crowdstrike.com) and return the authenticated user's name, active cases summary (open, closed, total), and current status.",
+        inputSchema: {
+          type: "object",
+          properties: {}
+        }
+      },
+      {
+        name: "support_list_cases",
+        description:
+          "List support cases of the logged-in user from the CrowdStrike Support Portal (supportportal.crowdstrike.com). Allows filtering by status ('All', 'Open', 'New', 'Closed') and searching by keyword/case number.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            status: {
+              type: "string",
+              enum: ["All", "Open", "New", "Closed"],
+              description: "Filter cases by status (default: 'All'). 'Open' returns all active, non-closed cases."
+            },
+            search: {
+              type: "string",
+              description: "Optional keyword or case number search filter."
+            }
+          }
+        }
+      },
+      {
+        name: "support_get_case",
+        description:
+          "Retrieve complete details, status, priority, product area, metadata, and full chronological correspondence thread/history for a specific CrowdStrike support case (by case number e.g. '02474092' or Salesforce record Id).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            case_id_or_number: {
+              type: "string",
+              description: "The support Case Number (e.g. '02474092') or Salesforce record Id (e.g. '500Ns00001EC3ZSIA1')."
+            }
+          },
+          required: ["case_id_or_number"]
+        }
+      },
+      {
+        name: "support_search_kb",
+        description:
+          "Search the official CrowdStrike Support Knowledge Base on supportportal.crowdstrike.com (Tech Alerts, Release Notes, KBs, How-To Articles, and Q&A). Returns matched articles with titles, snippets, dates, and direct URLs.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            query: {
+              type: "string",
+              description: "Search keywords or question (e.g. 'Windows 11 23H2', 'CSWinDiag', 'Php2shell', 'Sensor Release Matrix')."
+            },
+            tab: {
+              type: "string",
+              enum: ["All", "Support Knowledge", "Product Documentation"],
+              description: "Filter by content tab (default: 'All')."
+            },
+            limit: {
+              type: "number",
+              description: "Maximum number of results to return (default: 10)."
+            }
+          },
+          required: ["query"]
+        }
+      },
+      {
+        name: "support_get_article",
+        description:
+          "Retrieve the full content of a CrowdStrike Support Portal article or Tech Alert (from supportportal.crowdstrike.com/s/article/...) converted into clean GitHub-Flavored Markdown, including Summary, Details, Impact, Solutions, and Metadata.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            article_url_or_slug: {
+              type: "string",
+              description: "Full URL of the article (e.g. 'https://supportportal.crowdstrike.com/s/article/Tech-Alert-End-of-OS-Support-Windows-11-Version-23H2') or its article slug/Id."
+            }
+          },
+          required: ["article_url_or_slug"]
         }
       }
     ]
@@ -470,6 +554,72 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
               null,
               2
             )
+          }
+        ]
+      };
+    }
+
+    if (name === "support_auth_status") {
+      const status = await supportClient.checkAuthStatus();
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(status, null, 2)
+          }
+        ]
+      };
+    }
+
+    if (name === "support_list_cases") {
+      const result = await supportClient.listCases({
+        status: params.status,
+        search: params.search ? String(params.search) : undefined
+      });
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(result, null, 2)
+          }
+        ]
+      };
+    }
+
+    if (name === "support_get_case") {
+      const result = await supportClient.getCase(String(params.case_id_or_number || ""));
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(result, null, 2)
+          }
+        ]
+      };
+    }
+
+    if (name === "support_search_kb") {
+      const result = await supportClient.searchKnowledgeBase(String(params.query || ""), {
+        tab: params.tab,
+        limit: params.limit ? Number(params.limit) : 10
+      });
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(result, null, 2)
+          }
+        ]
+      };
+    }
+
+    if (name === "support_get_article") {
+      const result = await supportClient.getArticle(String(params.article_url_or_slug || ""));
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(result, null, 2)
           }
         ]
       };

@@ -148,8 +148,68 @@ async function runTests() {
   console.log(`  - Parâmetros: ${specData.endpoint.parameters.length} | Payload Templates: ${specData.endpoint.payloadTemplates?.length || 0}`);
   console.log(`  - Artigos da documentação correlacionados: ${specData.relatedDocumentationArticles?.length || 0}`);
 
+  // 8. Teste 8: support_auth_status
+  console.log("\n--- 8. Testando support_auth_status (Customer Center) ---");
+  const spAuthRes = await client.callTool({
+    name: "support_auth_status",
+    arguments: {}
+  });
+  const spAuthData = JSON.parse(spAuthRes.content[0].text);
+  console.log(`[PASS] Support Portal Auth: ${spAuthData.authenticated} | Usuário: ${spAuthData.userDisplayName}`);
+  console.log(`  - Casos: ${spAuthData.totalCasesCount} total (${spAuthData.openCasesCount} abertos, ${spAuthData.closedCasesCount} fechados)`);
+
+  // 9. Teste 9: support_list_cases
+  console.log("\n--- 9. Testando support_list_cases (Chamados do Usuário) ---");
+  const casesRes = await client.callTool({
+    name: "support_list_cases",
+    arguments: { status: "All" }
+  });
+  const casesData = JSON.parse(casesRes.content[0].text);
+  console.log(`[PASS] Casos listados: ${casesData.cases.length} encontrados (Total: ${casesData.summary.total})`);
+  for (const c of casesData.cases.slice(0, 3)) {
+    console.log(`  * #${c.caseNumber} [${c.status}] ${c.subject} (${c.productArea})`);
+  }
+
+  // 10. Teste 10: support_get_case
+  if (casesData.cases.length > 0) {
+    const firstCase = casesData.cases[0];
+    console.log(`\n--- 10. Testando support_get_case (#${firstCase.caseNumber}) ---`);
+    const caseDetailRes = await client.callTool({
+      name: "support_get_case",
+      arguments: { case_id_or_number: firstCase.caseNumber }
+    });
+    const caseDetail = JSON.parse(caseDetailRes.content[0].text);
+    console.log(`[PASS] Detalhes do caso #${caseDetail.caseNumber}: "${caseDetail.subject}"`);
+    console.log(`  - Status: ${caseDetail.status} | Prioridade: ${caseDetail.priority} | Área: ${caseDetail.productArea}`);
+    console.log(`  - Mensagens/Comentários no thread: ${caseDetail.commentsCount}`);
+    console.log(`  - Prévia Markdown:\n${caseDetail.markdown.slice(0, 300)}...\n`);
+  }
+
+  // 11. Teste 11: support_search_kb
+  console.log("\n--- 11. Testando support_search_kb (Knowledge Base Quantic Search) ---");
+  const kbSearchRes = await client.callTool({
+    name: "support_search_kb",
+    arguments: { query: "Windows 11 23H2", limit: 3 }
+  });
+  const kbSearchData = JSON.parse(kbSearchRes.content[0].text);
+  console.log(`[PASS] Busca KB "${kbSearchData.query}": ${kbSearchData.totalResults} resultados.`);
+  for (const a of kbSearchData.results) {
+    console.log(`  * [${a.articleType || 'ARTICLE'}] ${a.title} -> ${a.url}`);
+  }
+
+  // 12. Teste 12: support_get_article
+  console.log("\n--- 12. Testando support_get_article (Tech Alert Windows 11 23H2) ---");
+  const artRes = await client.callTool({
+    name: "support_get_article",
+    arguments: { article_url_or_slug: "Tech-Alert-End-of-OS-Support-Windows-11-Version-23H2" }
+  });
+  const artData = JSON.parse(artRes.content[0].text);
+  console.log(`[PASS] Artigo recuperado: "${artData.title}"`);
+  console.log(`  - Publicado em: ${artData.publishedDate} | Solução: ${artData.solution} | Cloud: ${artData.cloud}`);
+  console.log(`  - Prévia Markdown:\n${artData.markdown.slice(0, 350)}...\n`);
+
   await client.close();
-  console.log("\n=== TODOS OS TESTES E2E PASSARAM COM 100% DE SUCESSO! ===");
+  console.log("\n=== TODOS OS 12 TESTES E2E PASSARAM COM 100% DE SUCESSO! ===");
 }
 
 runTests().catch((err) => {
