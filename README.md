@@ -275,15 +275,35 @@ Assim que o login for confirmado, os cookies de sessão ficam salvos em seu dire
 
 ## 🛠️ Ferramentas MCP Disponíveis (Tools)
 
-O servidor disponibiliza **5 ferramentas especializadas** para o modelo de linguagem:
+O servidor disponibiliza **7 ferramentas especializadas** para o modelo de linguagem:
 
 | Ferramenta | Descrição | Principais Argumentos |
 |---|---|---|
-| `crowdstrike_auth_status` | Verifica se a sessão SSO local está ativa, validando contra o endpoint `/internal/api/webapp/authentication/session`. Informa usuário e nuvem (`us-1`, `eu-1`, etc.). | `sync_from_chrome` (boolean, padrão: `true`) |
-| `crowdstrike_login` | Abre o Chrome com porta de depuração remota para o usuário fazer login SSO, capturando automaticamente os cookies de sessão. | `timeout_seconds` (number, padrão: `240`), `force_new_login` (boolean) |
+| `crowdstrike_auth_status` | Verifica se a sessão SSO local está ativa, validando contra `/internal/api/webapp/authentication/session`. Retorna o usuário, instância em nuvem (`us-1`, `us-2`, `eu-1`, etc.), URL Base da API, endpoint OAuth2 e link do Swagger. | `sync_from_chrome` (boolean, padrão: `true`) |
+| `crowdstrike_login` | Abre o Chrome com porta de depuração remota para o usuário fazer login SSO, capturando automaticamente os cookies de sessão da documentação e do Swagger. | `timeout_seconds` (number, padrão: `240`), `force_new_login` (boolean), `open_swagger` (boolean) |
 | `search_documentation` | Realiza buscas facetadas e textuais na API da documentação. Suporta filtro por tópico oficial, subcategorias e tipo de documento. | `query` (string), `topic_filter` (string), `sub_category` (string), `deliverable_type` (string), `page_size` (number) |
-| `get_page` | Baixa o conteúdo integral de uma página técnica da documentação e a converte em Markdown estruturado, incluindo árvores de tópicos filhos. | `map_id` (string), `content_id` (string), `url` (string, alternativa) |
+| `get_page` | Baixa o conteúdo integral de uma página técnica da documentação e a converte em Markdown estruturado, ajustando URLs de API/Swagger para a nuvem logada. | `map_id` (string), `content_id` (string), `url` (string, alternativa) |
 | `list_documentation_topics` | Lista todos os 30 tópicos oficiais mapeados na plataforma e permite navegar pela Árvore de Conteúdo (TOC) de qualquer tópico. | `topic_name` (string, opcional), `max_depth` (number, opcional) |
+| `search_api_endpoints` | Pesquisa entre **2.028+ endpoints oficiais do Swagger** (141 coleções de API) dinamicamente ajustados à instância em nuvem logada (`us-1`, `us-2`, `us-3`, `eu-1`, `sa-1`, `us-gov-1`, `us-gov-2`) e correlaciona com os **5.612 artigos de `API Reference`** em `docs.crowdstrike.com`. | `query` (string), `collection` (string), `method` (string), `include_docs` (boolean), `cloud_instance` (string), `limit` (number) |
+| `get_api_endpoint_spec` | Retorna a especificação técnica completa de qualquer endpoint da API CrowdStrike (`operation_id` ou `path` + `method`), incluindo parâmetros, campos de filtro FQL, templates de payload JSON, exemplos prontos em `curl` / `FalconPy` / `TypeScript` e artigos correlacionados da documentação. | `operation_id` (string), `path` (string), `method` (string), `cloud_instance` (string), `include_related_docs` (boolean) |
+
+---
+
+## 🌐 Consulta Dinâmica de APIs & Swagger por Instância em Nuvem
+
+Com base na instância em nuvem autenticada na sessão interativa (`realmName`), o servidor MCP resolve dinamicamente o **Base URL da API**, o **Endpoint OAuth2** e o **Link Oficial do Swagger** ([Accessing the CrowdStrike API specification (Swagger)](https://docs.crowdstrike.com/r/en-US/kgsgkjd3/w3ded7bf)):
+
+| Instância (`realm`) | API Base URL | Especificação Swagger (Por Instância) |
+|---|---|---|
+| **US-1** (`us-1`) | `https://api.crowdstrike.com` | `https://assets.falcon.crowdstrike.com/support/api/swagger.html` |
+| **US-2** (`us-2`) | `https://api.us-2.crowdstrike.com` | `https://assets.falcon.us-2.crowdstrike.com/support/api/swagger-us2.html` |
+| **US-3** (`us-3`) | `https://api.us-3.crowdstrike.com` | `https://assets.falcon.us-3.crowdstrike.com/support/api/swagger.html` |
+| **EU-1** (`eu-1`) | `https://api.eu-1.crowdstrike.com` | `https://assets.falcon.eu-1.crowdstrike.com/support/api/swagger-eu.html` |
+| **SA-1** (`sa-1`) | `https://api.sa-1.crowdstrike.com` | `https://assets.falcon.sa-1.crowdstrike.com/support/api/swagger-sa.html` |
+| **US-GOV-1** (`us-gov-1`) | `https://api.laggar.gcw.crowdstrike.com` | `https://assets.falcon.laggar.gcw.crowdstrike.com/support/api/swagger-eagle.html` |
+| **US-GOV-2** (`us-gov-2`) | `https://api.us-gov-2.crowdstrike.mil` | `https://assets.falcon.us-gov-2.crowdstrike.mil/support/api/swagger.html` |
+
+Além disso, o projeto conta com o agente/skill especialista **`crowdstrike-api-expert`** (`.agents/skills/crowdstrike-api-expert/SKILL.md`), projetado para arquitetar scripts, microsserviços e automações externas 100% fundamentadas no Swagger e na documentação oficial da CrowdStrike.
 
 ---
 

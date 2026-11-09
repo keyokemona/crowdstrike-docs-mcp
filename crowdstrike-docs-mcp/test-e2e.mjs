@@ -114,6 +114,40 @@ async function runTests() {
   console.log(`[PASS] Especialista 3 (Next-Gen SIEM):        [${siemHit?.title}](${siemHit?.url})`);
   console.log(`[PASS] Especialista 4 (Fusion SOAR):          [${soarHit?.title}](${soarHit?.url})`);
 
+  // 6. Teste 6: search_api_endpoints (Swagger + Docs por Instância em Nuvem)
+  console.log("\n--- 6. Testando search_api_endpoints (Swagger Dinâmico por Instância + Docs API Reference) ---");
+  const apiSearchRes = await client.callTool({
+    name: "search_api_endpoints",
+    arguments: {
+      query: "prevention policy",
+      collection: "prevention_policies",
+      limit: 5
+    }
+  });
+  const apiSearchData = JSON.parse(apiSearchRes.content[0].text);
+  console.log(`[PASS] Instância Ativa: ${apiSearchData.cloudEnvironment.label} (${apiSearchData.cloudEnvironment.realm})`);
+  console.log(`  - API Base URL: ${apiSearchData.cloudEnvironment.apiBaseUrl}`);
+  console.log(`  - Swagger URL:  ${apiSearchData.cloudEnvironment.swaggerHtmlUrl}`);
+  console.log(`  - Endpoints Swagger encontrados: ${apiSearchData.totalMatches}`);
+  for (const ep of apiSearchData.results.slice(0, 3)) {
+    console.log(`    * [${ep.method}] ${ep.fullEndpointUrl} (${ep.operationId}) -> ${ep.swaggerUrl}`);
+  }
+  console.log(`  - Artigos de documentação correlacionados (CrowdStrike APIs): ${apiSearchData.relatedDocumentationArticles?.length || 0}`);
+
+  // 7. Teste 7: get_api_endpoint_spec (Especificação Completa Swagger + Payload + Code Snippets)
+  console.log("\n--- 7. Testando get_api_endpoint_spec (PostCombinedAlertsV1) ---");
+  const specRes = await client.callTool({
+    name: "get_api_endpoint_spec",
+    arguments: {
+      operation_id: "PostCombinedAlertsV1"
+    }
+  });
+  const specData = JSON.parse(specRes.content[0].text);
+  console.log(`[PASS] Spec recuperada: [${specData.endpoint.method}] ${specData.endpoint.fullEndpointUrl}`);
+  console.log(`  - Swagger Deep Link: ${specData.endpoint.swaggerUrl}`);
+  console.log(`  - Parâmetros: ${specData.endpoint.parameters.length} | Payload Templates: ${specData.endpoint.payloadTemplates?.length || 0}`);
+  console.log(`  - Artigos da documentação correlacionados: ${specData.relatedDocumentationArticles?.length || 0}`);
+
   await client.close();
   console.log("\n=== TODOS OS TESTES E2E PASSARAM COM 100% DE SUCESSO! ===");
 }

@@ -4,6 +4,7 @@ import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 import { SessionManager } from "./session.js";
 import { CROWDSTRIKE_TOPICS, CrowdStrikeTopic, resolveTopic } from "./topics.js";
+import { CloudEnvironmentInfo, resolveCloudEnvironment } from "./swagger.js";
 
 const BASE_URL = "https://docs.crowdstrike.com";
 const USER_AGENT =
@@ -55,6 +56,7 @@ export interface GetPageResponse {
   deliverableType?: string;
   lastUpdated?: string;
   shortDescription?: string;
+  cloudEnvironment?: CloudEnvironmentInfo;
   markdown: string;
   subTopics?: TocNodeSummary[];
 }
@@ -192,14 +194,18 @@ export class CrowdStrikeDocsClient {
         .filter(Boolean);
       const categoryValues: string[] = [];
       let useSensorEventsSource = false;
+      let useApiReferenceDeliverable = false;
 
       for (const part of rawParts) {
         const resolved = resolveTopic(part);
         if (resolved) {
           if (resolved.id === "sensor-events-search" && rawParts.length === 1) {
             useSensorEventsSource = true;
+          } else if (resolved.id === "crowdstrike-apis") {
+            useApiReferenceDeliverable = true;
+          } else {
+            categoryValues.push(resolved.categoryFilter);
           }
-          categoryValues.push(resolved.categoryFilter);
         } else {
           categoryValues.push(part);
         }
@@ -214,15 +220,31 @@ export class CrowdStrikeDocsClient {
           }
         });
         appliedTopicFilter = "Sensor Events Search (ft:sourceId=sensorevents)";
-      } else if (categoryValues.length > 0) {
-        metadataFilters.push({
-          key: "category",
-          valueFilter: {
-            values: categoryValues,
-            negative: false
-          }
-        });
-        appliedTopicFilter = categoryValues.join(", ");
+      } else {
+        const appliedLabels: string[] = [];
+        if (useApiReferenceDeliverable && !params.deliverable_type) {
+          metadataFilters.push({
+            key: "deliverable_type",
+            valueFilter: {
+              values: ["API Reference"],
+              negative: false
+            }
+          });
+          appliedLabels.push("CrowdStrike APIs (deliverable_type=API Reference)");
+        }
+        if (categoryValues.length > 0) {
+          metadataFilters.push({
+            key: "category",
+            valueFilter: {
+              values: categoryValues,
+              negative: false
+            }
+          });
+          appliedLabels.push(categoryValues.join(", "));
+        }
+        if (appliedLabels.length > 0) {
+          appliedTopicFilter = appliedLabels.join(" + ");
+        }
       }
     }
 
@@ -668,6 +690,17 @@ export class CrowdStrikeDocsClient {
       }
     }
 
+    const savedSession = this.sessionManager.loadSavedSession();
+    const cloudEnvironment = resolveCloudEnvironment(savedSession?.realmName);
+    if (cloudEnvironment.realm !== "us-1") {
+      markdown = markdown
+        .replace(
+          /https:\/\/assets\.falcon\.crowdstrike\.com\/support\/api\/swagger\.html/g,
+          cloudEnvironment.swaggerHtmlUrl
+        )
+        .replace(/https:\/\/api\.crowdstrike\.com/g, cloudEnvironment.apiBaseUrl);
+    }
+
     return {
       title,
       mapId,
@@ -679,6 +712,7 @@ export class CrowdStrikeDocsClient {
       deliverableType,
       lastUpdated,
       shortDescription,
+      cloudEnvironment,
       markdown,
       subTopics
     };

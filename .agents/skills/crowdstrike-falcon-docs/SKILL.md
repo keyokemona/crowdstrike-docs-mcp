@@ -32,6 +32,11 @@ Always use the `crowdstrike-docs` MCP server tools (or its CLI helper if the MCP
 5. **`list_documentation_topics`**
    - Without parameters: lists all **30 official topics** with their `mapId`, `tocId`, `categoryFilter`, and `url`.
    - With `topic_name`: fetches the hierarchical Table of Contents (TOC) tree (`GET /api/khub/maps/{mapId}/pages`) for that topic.
+6. **`search_api_endpoints`**
+   - Searches across **2,028+ official CrowdStrike Falcon Swagger API operations** (141 API collections) dynamically tailored to the user's logged-in cloud instance (`us-1`, `us-2`, `us-3`, `eu-1`, `sa-1`, `us-gov-1`, `us-gov-2`) AND correlates with the **5,612 `API Reference` articles** in `docs.crowdstrike.com`.
+7. **`get_api_endpoint_spec`**
+   - Retrieves the complete Swagger specification for any specific Falcon API endpoint (by `operation_id` or `path` + `method`), returning the instance-specific URL (`fullEndpointUrl`), Swagger deep link (`swaggerUrl`), query/path/body parameters, FQL filter fields (`fqlFilterFields`), JSON request body payload templates (`payloadTemplates`), ready-to-run code snippets (`curl`, `FalconPy`, `TypeScript fetch`), and correlated `docs.crowdstrike.com` API Reference articles.
+   - For deep API & external automation tasks, also activate the **`crowdstrike-api-expert`** skill (`.agents/skills/crowdstrike-api-expert/SKILL.md`).
 
 ---
 

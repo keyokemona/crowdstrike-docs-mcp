@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import WebSocket from "ws";
+import { CloudEnvironmentInfo, resolveCloudEnvironment } from "./swagger.js";
 
 export interface SavedSession {
   cookieHeader: string;
@@ -19,6 +20,8 @@ export interface AuthStatusResult {
   displayName?: string;
   userTags?: string[];
   updatedAt?: string;
+  cloudEnvironment?: CloudEnvironmentInfo;
+  swaggerCloudFrontCookiesActive?: boolean;
   sessionFilePath: string;
   message: string;
 }
@@ -102,6 +105,14 @@ export class SessionManager {
       .join("; ");
   }
 
+  public hasSwaggerCloudFrontCookies(cookieHeader: string): boolean {
+    if (!cookieHeader) return false;
+    return (
+      cookieHeader.includes("CloudFront-Key-Pair-Id=") &&
+      cookieHeader.includes("CloudFront-Signature=")
+    );
+  }
+
   public async verifyCookieHeader(cookieHeader: string): Promise<{
     authenticated: boolean;
     realmName?: string;
@@ -162,6 +173,7 @@ export class SessionManager {
           updatedAt: new Date().toISOString()
         };
         this.saveSession(updated);
+        const cloudEnvironment = resolveCloudEnvironment(updated.realmName);
         return {
           authenticated: true,
           realmName: updated.realmName,
@@ -169,8 +181,10 @@ export class SessionManager {
           displayName: updated.displayName,
           userTags: verified.userTags,
           updatedAt: updated.updatedAt,
+          cloudEnvironment,
+          swaggerCloudFrontCookiesActive: this.hasSwaggerCloudFrontCookies(updated.cookieHeader),
           sessionFilePath: this.sessionFilePath,
-          message: `Sessão SSO ativa para ${updated.displayName || updated.userEmail || "usuário"} na instância ${updated.realmName || "CrowdStrike"}.`
+          message: `Sessão SSO ativa para ${updated.displayName || updated.userEmail || "usuário"} na instância ${cloudEnvironment.label} (${updated.realmName || "us-1"}). Base API: ${cloudEnvironment.apiBaseUrl} | Swagger: ${cloudEnvironment.swaggerHtmlUrl}`
         };
       }
     }
@@ -222,7 +236,7 @@ export class SessionManager {
       const cookies = await this.fetchCookiesViaCdp(wsUrl);
       const csCookies = cookies.filter(
         (c) =>
-          c.domain.includes("crowdstrike.com") &&
+          (c.domain.includes("crowdstrike.com") || c.domain.includes("crowdstrike.mil")) &&
           typeof c.name === "string" &&
           typeof c.value === "string"
       );
@@ -246,6 +260,7 @@ export class SessionManager {
           updatedAt: new Date().toISOString()
         };
         this.saveSession(newSession);
+        const cloudEnvironment = resolveCloudEnvironment(newSession.realmName);
         return {
           authenticated: true,
           realmName: newSession.realmName,
@@ -253,8 +268,10 @@ export class SessionManager {
           displayName: newSession.displayName,
           userTags: verified.userTags,
           updatedAt: newSession.updatedAt,
+          cloudEnvironment,
+          swaggerCloudFrontCookiesActive: this.hasSwaggerCloudFrontCookies(newSession.cookieHeader),
           sessionFilePath: this.sessionFilePath,
-          message: `Sessão sincronizada do Chrome e autenticada com sucesso (${newSession.displayName || newSession.userEmail} @ ${newSession.realmName}).`
+          message: `Sessão sincronizada do Chrome e autenticada com sucesso (${newSession.displayName || newSession.userEmail} @ ${cloudEnvironment.label}). Base API: ${cloudEnvironment.apiBaseUrl} | Swagger: ${cloudEnvironment.swaggerHtmlUrl}`
         };
       }
 
@@ -309,6 +326,58 @@ export class SessionManager {
     });
   }
 
+  private async triggerSwaggerCookieBootstrapViaCdp(port: number, realmName?: string): Promise<void> {
+    try {
+      const env = resolveCloudEnvironment(realmName);
+      const versionRes = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (!versionRes.ok) return;
+      const vData = (await versionRes.json()) as { webSocketDebuggerUrl?: string };
+      if (!vData.webSocketDebuggerUrl) return;
+
+      await new Promise<void>((resolve) => {
+        const ws = new WebSocket(vData.webSocketDebuggerUrl!);
+        const timer = setTimeout(() => {
+          ws.close();
+          resolve();
+        }, 3500);
+
+        ws.on("open", () => {
+          ws.send(
+            JSON.stringify({
+              id: 1,
+              method: "Target.createTarget",
+              params: { url: env.consoleSwaggerUrl, background: true }
+            })
+          );
+        });
+
+        ws.on("message", (raw) => {
+          try {
+            const msg = JSON.parse(raw.toString());
+            if (msg.id === 1) {
+              setTimeout(() => {
+                clearTimeout(timer);
+                ws.close();
+                resolve();
+              }, 2500);
+            }
+          } catch {
+            clearTimeout(timer);
+            ws.close();
+            resolve();
+          }
+        });
+
+        ws.on("error", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    } catch {
+      // Non-blocking best-effort bootstrap
+    }
+  }
+
   private findChromeExecutable(): string {
     const candidates =
       process.platform === "win32"
@@ -329,8 +398,12 @@ export class SessionManager {
     return "chrome";
   }
 
-  public async interactiveLogin(timeoutSeconds = 240, forceNewLogin = false): Promise<AuthStatusResult> {
-    if (!forceNewLogin) {
+  public async interactiveLogin(
+    timeoutSeconds = 240,
+    forceNewLogin = false,
+    openSwagger = false
+  ): Promise<AuthStatusResult> {
+    if (!forceNewLogin && !openSwagger) {
       const existing = await this.checkAuthStatus(true);
       if (existing.authenticated) {
         return existing;
@@ -346,6 +419,10 @@ export class SessionManager {
       chromeRunning = false;
     }
 
+    const saved = this.loadSavedSession();
+    const env = resolveCloudEnvironment(saved?.realmName);
+    const targetUrl = openSwagger ? env.consoleSwaggerUrl : `${BASE_URL}/`;
+
     if (!chromeRunning) {
       const chromeExe = this.findChromeExecutable();
       const child = spawn(
@@ -353,7 +430,7 @@ export class SessionManager {
         [
           `--remote-debugging-port=${port}`,
           `--user-data-dir=${this.chromeProfileDir}`,
-          `${BASE_URL}/`
+          targetUrl
         ],
         {
           detached: true,
@@ -367,6 +444,13 @@ export class SessionManager {
     while (Date.now() < deadline) {
       const synced = await this.syncCookiesFromRunningChrome(port);
       if (synced.authenticated) {
+        if (!synced.swaggerCloudFrontCookiesActive) {
+          await this.triggerSwaggerCookieBootstrapViaCdp(port, synced.realmName);
+          const resynced = await this.syncCookiesFromRunningChrome(port);
+          if (resynced.authenticated) {
+            return resynced;
+          }
+        }
         return synced;
       }
       await new Promise((r) => setTimeout(r, 2500));
@@ -375,7 +459,7 @@ export class SessionManager {
     return {
       authenticated: false,
       sessionFilePath: this.sessionFilePath,
-      message: `Tempo limite de ${timeoutSeconds}s atingido aguardando login SSO na janela do Chrome em ${BASE_URL}. Conclua o login SSO na janela aberta e execute crowdstrike_auth_status ou crowdstrike_login novamente.`
+      message: `Tempo limite de ${timeoutSeconds}s atingido aguardando login SSO na janela do Chrome em ${targetUrl}. Conclua o login SSO na janela aberta e execute crowdstrike_auth_status ou crowdstrike_login novamente.`
     };
   }
 }
