@@ -31,3 +31,6 @@ Thumbs.db
 scratch/
 tmp/
 conversation_id.txt
+
+# Generated Markdown Docs
+_markdown-docs/
