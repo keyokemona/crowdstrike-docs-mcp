@@ -20,10 +20,22 @@ export interface AuthStatusResult {
   displayName?: string;
   userTags?: string[];
   updatedAt?: string;
+  verifiedAt: string;
+  freshnessMode: "live_verified";
   cloudEnvironment?: CloudEnvironmentInfo;
   swaggerCloudFrontCookiesActive?: boolean;
+  swaggerCloudFrontCookiesPresent?: boolean;
+  swaggerCloudFrontExpiresAt?: string;
   sessionFilePath: string;
   message: string;
+}
+
+export interface CloudFrontCookieInspection {
+  present: boolean;
+  expired: boolean;
+  active: boolean;
+  expiresAt?: string;
+  parseError?: string;
 }
 
 const BASE_URL = "https://docs.crowdstrike.com";
@@ -35,9 +47,12 @@ export class SessionManager {
   public readonly sessionFilePath: string;
   public readonly chromeProfileDir: string;
   private cachedSession: SavedSession | null = null;
+  private cachedSessionMtimeMs: number | null = null;
 
   constructor() {
-    this.baseDir = path.join(os.homedir(), ".crowdstrike-docs-mcp");
+    this.baseDir = process.env.CROWDSTRIKE_MCP_HOME
+      ? path.resolve(process.env.CROWDSTRIKE_MCP_HOME)
+      : path.join(os.homedir(), ".crowdstrike-docs-mcp");
     this.sessionFilePath = path.join(this.baseDir, "session.json");
     this.chromeProfileDir = path.join(this.baseDir, "chrome-profile");
     this.ensureDirs();
@@ -53,29 +68,49 @@ export class SessionManager {
   }
 
   public loadSavedSession(): SavedSession | null {
-    if (this.cachedSession) {
-      return this.cachedSession;
-    }
     if (!fs.existsSync(this.sessionFilePath)) {
+      this.cachedSession = null;
+      this.cachedSessionMtimeMs = null;
       return null;
     }
     try {
+      const stat = fs.statSync(this.sessionFilePath);
+      if (this.cachedSession && this.cachedSessionMtimeMs === stat.mtimeMs) {
+        return this.cachedSession;
+      }
       const raw = fs.readFileSync(this.sessionFilePath, "utf-8");
       const parsed = JSON.parse(raw) as SavedSession;
       if (parsed && typeof parsed.cookieHeader === "string" && parsed.cookieHeader.trim().length > 0) {
         this.cachedSession = parsed;
+        this.cachedSessionMtimeMs = stat.mtimeMs;
         return parsed;
       }
     } catch {
       // Ignore malformed session file
     }
+    this.cachedSession = null;
+    this.cachedSessionMtimeMs = null;
     return null;
   }
 
   public saveSession(session: SavedSession): void {
     this.ensureDirs();
-    this.cachedSession = session;
-    fs.writeFileSync(this.sessionFilePath, JSON.stringify(session, null, 2), "utf-8");
+    const tmpPath = `${this.sessionFilePath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      fs.writeFileSync(tmpPath, JSON.stringify(session, null, 2), "utf-8");
+      fs.renameSync(tmpPath, this.sessionFilePath);
+      this.cachedSession = session;
+      this.cachedSessionMtimeMs = fs.statSync(this.sessionFilePath).mtimeMs;
+    } catch (err) {
+      if (fs.existsSync(tmpPath)) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore cleanup error
+        }
+      }
+      throw err;
+    }
   }
 
   public mergeSetCookies(existingCookieHeader: string, setCookieHeaders: string[]): string {
@@ -105,12 +140,107 @@ export class SessionManager {
       .join("; ");
   }
 
+  private extractCookieValue(cookieHeader: string, cookieName: string): string | undefined {
+    if (!cookieHeader) return undefined;
+    for (const part of cookieHeader.split(";")) {
+      const trimmed = part.trim();
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx > 0) {
+        const name = trimmed.slice(0, eqIdx).trim();
+        if (name === cookieName) {
+          return trimmed.slice(eqIdx + 1).trim();
+        }
+      }
+    }
+    return undefined;
+  }
+
+  public inspectSwaggerCloudFrontCookies(cookieHeader: string): CloudFrontCookieInspection {
+    if (!cookieHeader) {
+      return { present: false, expired: false, active: false };
+    }
+    const keyPairId = this.extractCookieValue(cookieHeader, "CloudFront-Key-Pair-Id");
+    const signature = this.extractCookieValue(cookieHeader, "CloudFront-Signature");
+    const policyRaw = this.extractCookieValue(cookieHeader, "CloudFront-Policy");
+
+    const hasKeyAndSig = Boolean(keyPairId && signature);
+    const present = hasKeyAndSig && Boolean(policyRaw);
+    if (!hasKeyAndSig || !policyRaw) {
+      return {
+        present: hasKeyAndSig,
+        expired: false,
+        active: false,
+        parseError: !policyRaw && hasKeyAndSig ? "CloudFront-Policy cookie absent" : undefined
+      };
+    }
+
+    try {
+      // CloudFront replaces +, =, / with -, _, ~ in cookie values
+      const standardB64 = policyRaw.replace(/-/g, "+").replace(/_/g, "=").replace(/~/g, "/");
+      const decoded = Buffer.from(standardB64, "base64").toString("utf-8");
+      const parsed = JSON.parse(decoded) as any;
+      const epochSeconds = parsed?.Statement?.[0]?.Condition?.DateLessThan?.["AWS:EpochTime"];
+      if (typeof epochSeconds === "number" && Number.isFinite(epochSeconds)) {
+        const expiresAtMs = epochSeconds * 1000;
+        const expiresAt = new Date(expiresAtMs).toISOString();
+        const expired = expiresAtMs <= Date.now();
+        return {
+          present,
+          expired,
+          active: !expired,
+          expiresAt
+        };
+      }
+      return {
+        present,
+        expired: false,
+        active: false,
+        parseError: "Missing AWS:EpochTime in CloudFront-Policy"
+      };
+    } catch (err: any) {
+      return {
+        present,
+        expired: false,
+        active: false,
+        parseError: err?.message || "Invalid CloudFront-Policy encoding"
+      };
+    }
+  }
+
   public hasSwaggerCloudFrontCookies(cookieHeader: string): boolean {
-    if (!cookieHeader) return false;
-    return (
-      cookieHeader.includes("CloudFront-Key-Pair-Id=") &&
-      cookieHeader.includes("CloudFront-Signature=")
-    );
+    return this.inspectSwaggerCloudFrontCookies(cookieHeader).active;
+  }
+
+  private async verifySwaggerCloudFrontLive(
+    cookieHeader: string,
+    cloudEnvironment: CloudEnvironmentInfo
+  ): Promise<{ present: boolean; active: boolean; expiresAt?: string }> {
+    const cf = this.inspectSwaggerCloudFrontCookies(cookieHeader);
+    if (!cf.present || cf.expired || !cf.active) {
+      return { present: cf.present, active: false, expiresAt: cf.expiresAt };
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const res = await fetch(cloudEnvironment.swaggerJsonUrl, {
+          method: "HEAD",
+          signal: controller.signal,
+          headers: {
+            cookie: cookieHeader,
+            "cache-control": "no-cache, no-store, max-age=0",
+            pragma: "no-cache",
+            "user-agent": USER_AGENT
+          }
+        });
+        return { present: cf.present, active: res.ok, expiresAt: cf.expiresAt };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // If network probe times out, rely on parsed policy expiry rather than blocking auth_status
+      return { present: cf.present, active: cf.active, expiresAt: cf.expiresAt };
+    }
   }
 
   public async verifyCookieHeader(cookieHeader: string): Promise<{
@@ -121,43 +251,53 @@ export class SessionManager {
     userTags?: string[];
     updatedCookieHeader: string;
   }> {
-    try {
-      const response = await fetch(`${BASE_URL}/internal/api/webapp/authentication/session`, {
-        method: "GET",
-        headers: {
-          cookie: cookieHeader,
-          "ft-calling-app": "ft/turnkey-portal",
-          accept: "application/json",
-          "user-agent": USER_AGENT
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch(`${BASE_URL}/internal/api/webapp/authentication/session`, {
+          method: "GET",
+          headers: {
+            cookie: cookieHeader,
+            "ft-calling-app": "ft/turnkey-portal",
+            accept: "application/json",
+            "cache-control": "no-cache, no-store, max-age=0",
+            pragma: "no-cache",
+            "user-agent": USER_AGENT
+          }
+        });
+
+        const setCookies =
+          typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
+        const updatedCookieHeader =
+          setCookies.length > 0 ? this.mergeSetCookies(cookieHeader, setCookies) : cookieHeader;
+
+        if (!response.ok) {
+          return { authenticated: false, updatedCookieHeader };
         }
-      });
 
-      const setCookies =
-        typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
-      const updatedCookieHeader =
-        setCookies.length > 0 ? this.mergeSetCookies(cookieHeader, setCookies) : cookieHeader;
-
-      if (!response.ok) {
+        const data = (await response.json()) as any;
+        if (data && data.sessionAuthenticated === true) {
+          const sessionObj = data.session || {};
+          const profile = sessionObj.userProfile || {};
+          return {
+            authenticated: true,
+            realmName: sessionObj.realmName,
+            userEmail: profile.emailAddress,
+            displayName: profile.displayName,
+            userTags: sessionObj.userTags,
+            updatedCookieHeader
+          };
+        }
         return { authenticated: false, updatedCookieHeader };
+      } catch {
+        // Retry once ONLY on transient network/socket errors (300ms backoff)
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 300));
+          continue;
+        }
+        return { authenticated: false, updatedCookieHeader: cookieHeader };
       }
-
-      const data = (await response.json()) as any;
-      if (data && data.sessionAuthenticated === true) {
-        const sessionObj = data.session || {};
-        const profile = sessionObj.userProfile || {};
-        return {
-          authenticated: true,
-          realmName: sessionObj.realmName,
-          userEmail: profile.emailAddress,
-          displayName: profile.displayName,
-          userTags: sessionObj.userTags,
-          updatedCookieHeader
-        };
-      }
-      return { authenticated: false, updatedCookieHeader };
-    } catch {
-      return { authenticated: false, updatedCookieHeader: cookieHeader };
     }
+    return { authenticated: false, updatedCookieHeader: cookieHeader };
   }
 
   public async checkAuthStatus(trySyncFromChrome = true): Promise<AuthStatusResult> {
@@ -174,6 +314,10 @@ export class SessionManager {
         };
         this.saveSession(updated);
         const cloudEnvironment = resolveCloudEnvironment(updated.realmName);
+        const cfStatus = await this.verifySwaggerCloudFrontLive(
+          updated.cookieHeader,
+          cloudEnvironment
+        );
         return {
           authenticated: true,
           realmName: updated.realmName,
@@ -181,8 +325,12 @@ export class SessionManager {
           displayName: updated.displayName,
           userTags: verified.userTags,
           updatedAt: updated.updatedAt,
+          verifiedAt: new Date().toISOString(),
+          freshnessMode: "live_verified",
           cloudEnvironment,
-          swaggerCloudFrontCookiesActive: this.hasSwaggerCloudFrontCookies(updated.cookieHeader),
+          swaggerCloudFrontCookiesActive: cfStatus.active,
+          swaggerCloudFrontCookiesPresent: cfStatus.present,
+          swaggerCloudFrontExpiresAt: cfStatus.expiresAt,
           sessionFilePath: this.sessionFilePath,
           message: `Sessão SSO ativa para ${updated.displayName || updated.userEmail || "usuário"} na instância ${cloudEnvironment.label} (${updated.realmName || "us-1"}). Base API: ${cloudEnvironment.apiBaseUrl} | Swagger: ${cloudEnvironment.swaggerHtmlUrl}`
         };
@@ -198,10 +346,33 @@ export class SessionManager {
 
     return {
       authenticated: false,
+      verifiedAt: new Date().toISOString(),
+      freshnessMode: "live_verified",
       sessionFilePath: this.sessionFilePath,
       message:
         "Nenhuma sessão autenticada ativa encontrada. Execute a tool `crowdstrike_login` para abrir o navegador e realizar o login SSO em docs.crowdstrike.com."
     };
+  }
+
+  public async requireAuthenticatedSession(
+    trySyncFromChrome = true
+  ): Promise<{ session: SavedSession; auth: AuthStatusResult }> {
+    const auth = await this.checkAuthStatus(trySyncFromChrome);
+    if (!auth.authenticated) {
+      throw new Error(
+        "⚠️ [CROWDSTRIKE_AUTH_REQUIRED] O usuário não possui uma sessão ativa/autenticada em docs.crowdstrike.com.\n" +
+          "Para garantir que as consultas retornem dados 100% atualizados (sem cache stale) e evitar alucinações da LLM, " +
+          "é obrigatório que o usuário esteja autenticado via SSO. " +
+          "Execute a tool `crowdstrike_login` para abrir o navegador de login ou conclua o login na aba aberta do Falcon Console."
+      );
+    }
+    const session = this.loadSavedSession();
+    if (!session || !session.cookieHeader) {
+      throw new Error(
+        "⚠️ [CROWDSTRIKE_AUTH_REQUIRED] Sessão autenticada mas cookies não encontrados localmente. Execute `crowdstrike_login`."
+      );
+    }
+    return { session, auth };
   }
 
   public async syncCookiesFromRunningChrome(port = 9222): Promise<AuthStatusResult> {
@@ -244,6 +415,8 @@ export class SessionManager {
       if (csCookies.length === 0) {
         return {
           authenticated: false,
+          verifiedAt: new Date().toISOString(),
+          freshnessMode: "live_verified",
           sessionFilePath: this.sessionFilePath,
           message: "Navegador encontrado, mas sem cookies para docs.crowdstrike.com."
         };
@@ -261,6 +434,10 @@ export class SessionManager {
         };
         this.saveSession(newSession);
         const cloudEnvironment = resolveCloudEnvironment(newSession.realmName);
+        const cfStatus = await this.verifySwaggerCloudFrontLive(
+          newSession.cookieHeader,
+          cloudEnvironment
+        );
         return {
           authenticated: true,
           realmName: newSession.realmName,
@@ -268,8 +445,12 @@ export class SessionManager {
           displayName: newSession.displayName,
           userTags: verified.userTags,
           updatedAt: newSession.updatedAt,
+          verifiedAt: new Date().toISOString(),
+          freshnessMode: "live_verified",
           cloudEnvironment,
-          swaggerCloudFrontCookiesActive: this.hasSwaggerCloudFrontCookies(newSession.cookieHeader),
+          swaggerCloudFrontCookiesActive: cfStatus.active,
+          swaggerCloudFrontCookiesPresent: cfStatus.present,
+          swaggerCloudFrontExpiresAt: cfStatus.expiresAt,
           sessionFilePath: this.sessionFilePath,
           message: `Sessão sincronizada do Chrome e autenticada com sucesso (${newSession.displayName || newSession.userEmail} @ ${cloudEnvironment.label}). Base API: ${cloudEnvironment.apiBaseUrl} | Swagger: ${cloudEnvironment.swaggerHtmlUrl}`
         };
@@ -277,12 +458,16 @@ export class SessionManager {
 
       return {
         authenticated: false,
+        verifiedAt: new Date().toISOString(),
+        freshnessMode: "live_verified",
         sessionFilePath: this.sessionFilePath,
         message: "Cookies encontrados no Chrome, mas a sessão SSO ainda não está autenticada."
       };
     } catch {
       return {
         authenticated: false,
+        verifiedAt: new Date().toISOString(),
+        freshnessMode: "live_verified",
         sessionFilePath: this.sessionFilePath,
         message: "Não foi possível sincronizar cookies de uma instância ativa do Chrome."
       };
@@ -458,6 +643,8 @@ export class SessionManager {
 
     return {
       authenticated: false,
+      verifiedAt: new Date().toISOString(),
+      freshnessMode: "live_verified",
       sessionFilePath: this.sessionFilePath,
       message: `Tempo limite de ${timeoutSeconds}s atingido aguardando login SSO na janela do Chrome em ${targetUrl}. Conclua o login SSO na janela aberta e execute crowdstrike_auth_status ou crowdstrike_login novamente.`
     };

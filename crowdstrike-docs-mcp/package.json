@@ -1,6 +1,6 @@
 {
   "name": "crowdstrike-docs-mcp",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "MCP Server for CrowdStrike Falcon Documentation (Fluid Topics API with SSO Session Management)",
   "type": "module",
   "main": "dist/index.js",
@@ -10,7 +10,8 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "node test-e2e.mjs"
+    "test": "node test-e2e.mjs",
+    "test:audit": "node tests/run-all-suites.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.4",

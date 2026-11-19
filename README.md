@@ -147,12 +147,18 @@ npm run build
 
 O comando compilará os arquivos TypeScript (`src/`) para JavaScript em `dist/index.js`.
 
-### 4. Executar os Testes E2E (Opcional, mas recomendado)
+### 4. Executar os Testes E2E e a Bateria Completa de Auditoria (4 Suítes)
 
-Para verificar a integridade da compilação e das ferramentas:
+Para verificar a integridade básica das ferramentas:
 
 ```bash
 npm test
+```
+
+Para executar a **bateria completa de avaliação nos 4 cenários** (Auth & Zero-Cache Freshness, Cobertura Integral das 31 Categorias & 18 Seções de API, Organograma de 58 Agentes & Correlação Cross-Stack, e Auditor Anti-Alucinação):
+
+```bash
+npm run test:audit
 ```
 
 *(Se você ainda não estiver autenticado, o teste informará que a sessão precisa ser inicializada).*
@@ -273,19 +279,26 @@ Assim que o login for confirmado, os cookies de sessão ficam salvos em seu dire
 
 ---
 
-## 🛠️ Ferramentas MCP Disponíveis (Tools)
+## 🛠️ Ferramentas MCP Disponíveis (14 Tools)
 
-O servidor disponibiliza **7 ferramentas especializadas** para o modelo de linguagem:
+O servidor disponibiliza **14 ferramentas especializadas** (`v2.0.0`) com validação obrigatória de autenticação ao vivo (`requireAuthenticatedSession`) e **zero cache em memória**:
 
 | Ferramenta | Descrição | Principais Argumentos |
 |---|---|---|
-| `crowdstrike_auth_status` | Verifica se a sessão SSO local está ativa, validando contra `/internal/api/webapp/authentication/session`. Retorna o usuário, instância em nuvem (`us-1`, `us-2`, `eu-1`, etc.), URL Base da API, endpoint OAuth2 e link do Swagger. | `sync_from_chrome` (boolean, padrão: `true`) |
+| `crowdstrike_auth_status` | Verifica ao vivo (`no-cache`) se a sessão SSO está ativa contra `/internal/api/webapp/authentication/session` e valida a expiração real dos cookies CloudFront do Swagger. | `sync_from_chrome` (boolean, padrão: `true`) |
 | `crowdstrike_login` | Abre o Chrome com porta de depuração remota para o usuário fazer login SSO, capturando automaticamente os cookies de sessão da documentação e do Swagger. | `timeout_seconds` (number, padrão: `240`), `force_new_login` (boolean), `open_swagger` (boolean) |
-| `search_documentation` | Realiza buscas facetadas e textuais na API da documentação. Suporta filtro por tópico oficial, subcategorias e tipo de documento. | `query` (string), `topic_filter` (string), `sub_category` (string), `deliverable_type` (string), `page_size` (number) |
-| `get_page` | Baixa o conteúdo integral de uma página técnica da documentação e a converte em Markdown estruturado, ajustando URLs de API/Swagger para a nuvem logada. | `map_id` (string), `content_id` (string), `url` (string, alternativa) |
-| `list_documentation_topics` | Lista todos os 30 tópicos oficiais mapeados na plataforma e permite navegar pela Árvore de Conteúdo (TOC) de qualquer tópico. | `topic_name` (string, opcional), `max_depth` (number, opcional) |
-| `search_api_endpoints` | Pesquisa entre **2.028+ endpoints oficiais do Swagger** (141 coleções de API) dinamicamente ajustados à instância em nuvem logada (`us-1`, `us-2`, `us-3`, `eu-1`, `sa-1`, `us-gov-1`, `us-gov-2`) e correlaciona com os **5.612 artigos de `API Reference`** em `docs.crowdstrike.com`. | `query` (string), `collection` (string), `method` (string), `include_docs` (boolean), `cloud_instance` (string), `limit` (number) |
-| `get_api_endpoint_spec` | Retorna a especificação técnica completa de qualquer endpoint da API CrowdStrike (`operation_id` ou `path` + `method`), incluindo parâmetros, campos de filtro FQL, templates de payload JSON, exemplos prontos em `curl` / `FalconPy` / `TypeScript` e artigos correlacionados da documentação. | `operation_id` (string), `path` (string), `method` (string), `cloud_instance` (string), `include_related_docs` (boolean) |
+| `search_documentation` | Realiza buscas facetadas ao vivo na API da documentação. Suporta filtro por tópico oficial (`31` tópicos), `sub_category` (`13` de Sensor Events), `source_filter` (`5` fontes) e `deliverable_type`. | `query`, `topic_filter`, `sub_category`, `source_filter`, `deliverable_type`, `page_size` |
+| `get_page` | Baixa o conteúdo integral ao vivo (sem cache de TOC) de uma página técnica e converte em Markdown estruturado, adaptando URLs de API/Swagger para a nuvem logada. | `map_id`, `content_id`, `toc_id`, `url` |
+| `list_documentation_topics` | Exige sessão ativa. Lista os **31 tópicos oficiais**, **18 seções de API**, **5 fontes** e a taxonomia ao vivo do portal (`liveTaxonomy`), ou retorna a árvore TOC ao vivo de um tópico. | `topic_name` (opcional), `max_depth` (opcional) |
+| `sweep_category_solutions` | **Especialista de Categoria:** varre ao vivo toda a árvore TOC de soluções de uma categoria junto com `Product Documentation`, `API Reference`, `Release Notes` e coleções Swagger mapeadas. | `topic_name`, `query`, `include_release_notes`, `include_api_reference`, `include_swagger_endpoints` |
+| `search_api_endpoints` | Exige sessão ativa. Pesquisa nos endpoints oficiais do Swagger (priorizando Swagger ao vivo da nuvem sobre o catálogo integrado) e correlaciona com artigos `API Reference`. | `query`, `collection`, `method`, `include_docs`, `cloud_instance`, `force_refresh`, `limit` |
+| `get_api_endpoint_spec` | Exige sessão ativa. Retorna a especificação técnica completa de um endpoint (`operation_id` ou `path` + `method`), parâmetros, campos FQL, payload templates, exemplos (`curl`/`FalconPy`/`TypeScript`) e docs correlacionadas. | `operation_id`, `path`, `method`, `cloud_instance`, `force_refresh`, `include_related_docs` |
+| `verify_output_grounding` | **Auditor Anti-Alucinação:** verifica deterministicamente URLs (`docs.crowdstrike.com`), endpoints Swagger (`operation_id`, `method`, `path`, `full_url`), nomes oficiais de tópicos e termos técnicos ao vivo, retornando `groundingScore` e `verdict`. | `urls`, `api_endpoints`, `topic_names`, `technical_claims`, `cloud_instance` |
+| `support_auth_status` | Verifica autenticação ativa no CrowdStrike Support Portal (`supportportal.crowdstrike.com`) via CDP sem cache. | — |
+| `support_list_cases` | Lista casos de suporte do cliente autenticado com filtros por status e busca. | `status`, `search` |
+| `support_get_case` | Obtém detalhes completos e thread cronológico de comentários de um caso de suporte. | `case_id_or_number` |
+| `support_search_kb` | Pesquisa artigos KB, Tech Alerts e Release Notes no Support Portal (Coveo Quantic). | `query`, `tab`, `limit` |
+| `support_get_article` | Extrai o conteúdo completo de um artigo ou Tech Alert do Support Portal em Markdown limpo. | `article_url_or_slug` |
 
 ---
 
@@ -303,46 +316,47 @@ Com base na instância em nuvem autenticada na sessão interativa (`realmName`),
 | **US-GOV-1** (`us-gov-1`) | `https://api.laggar.gcw.crowdstrike.com` | `https://assets.falcon.laggar.gcw.crowdstrike.com/support/api/swagger-eagle.html` |
 | **US-GOV-2** (`us-gov-2`) | `https://api.us-gov-2.crowdstrike.mil` | `https://assets.falcon.us-gov-2.crowdstrike.mil/support/api/swagger.html` |
 
-Além disso, o projeto conta com o agente/skill especialista **`crowdstrike-api-expert`** (`.agents/skills/crowdstrike-api-expert/SKILL.md`), projetado para arquitetar scripts, microsserviços e automações externas 100% fundamentadas no Swagger e na documentação oficial da CrowdStrike.
+Além disso, o projeto conta com o **Organograma Empresarial de 58 Agentes** (`.agents/crowdstrike-org/org-chart.md` e `agents-registry.json`): 1 Coordenador, 2 Gates de Governança (`crowdstrike-auth-freshness-guardian` e `crowdstrike-output-auditor`), 6 Domain Leads, **31 Especialistas de Documentação** e **18 Especialistas de Seções de API (`crowdstrike-api-expert`)**.
 
 ---
 
-## 📚 Catálogo dos 30 Tópicos Oficiais
+## 📚 Catálogo dos 31 Tópicos Oficiais (Verificados em `docs.crowdstrike.com`)
 
-A documentação da CrowdStrike é estruturada em **30 tópicos oficiais**. O servidor MCP permite filtrar pesquisas especificamente por qualquer um deles através do parâmetro `topic_filter`:
+A documentação da CrowdStrike é estruturada em **31 tópicos oficiais** (os 30 módulos do portal + `CrowdStrike Query Language`). O servidor MCP filtra com precisão cada um deles via `topic_filter`:
 
 | # | Tópico Oficial (`topic_filter`) | Área / Escopo de Cobertura |
-|---|---|---|
-| 1 | **Sensor Deployment and Maintenance** | Instalação, atualização e suporte de sensores Windows, Linux e macOS |
-| 2 | **Sensor Events Search** | Dicionário de telemetria EDR (`ProcessRollup2`, `DnsRequest`, `NetworkConnect`) |
-| 3 | **Next-Gen SIEM** | Arquitetura NGSIEM, sintaxe CQL, ingestão de dados e regras de correlação |
-| 4 | **Falcon Onum** | Pipelines de ingestão, parsing, transformações e roteamento de logs de terceiros |
-| 5 | **Fusion SOAR** | Playbooks, automações, gatilhos, Real Time Response (RTR) e ações corretivas |
-| 6 | **Identity Protection and MFA** | Proteção contra ataques de identidade (AD/Entra ID), detecções e MFA adaptativo |
-| 7 | **Falcon Cloud Security** | CSPM, CWPP, segurança de contêineres e conformidade em AWS, Azure e GCP |
-| 8 | **Falcon Endpoint Security** | Políticas de prevenção (AV/EDR), quarentena, exclusões e firewalls de host |
-| 9 | **Falcon Exposure Management** | Gestão de vulnerabilidades (Spotlight), inventário de superfície e postura |
-| 10 | **Charlotte AI** | IA generativa de segurança, comandos de linguagem natural e fluxos assistidos |
-| 11 | **Falcon Foundry** | Desenvolvimento de aplicações customizadas e extensões na nuvem Falcon |
-| 12 | **Falcon Adversary Intelligence** | Relatórios de inteligência de ameaças, atores estatais e criminosos |
-| 13 | **Falcon Privileged Access** | Gestão de acesso Just-in-Time (JIT) e privilégios mínimos de administrador |
-| 14 | **Falcon Data Protection** | Prevenção contra perda de dados (DLP), fluxo de dados sensíveis em endpoints |
-| 15 | **Falcon Complete Next-Gen MDR** | Serviços gerenciados, escopos de delegação e runbooks de resposta |
-| 16 | **Falcon Sandbox** | Análise dinâmica e estática de malwares e payloads suspeitos |
-| 17 | **Falcon Discover** | Descoberta de ativos não gerenciados, contas de serviço e aplicações na rede |
-| 18 | **Falcon Insight XDR** | Detecção e resposta estendida com telemetria cruzada de rede e nuvem |
-| 19 | **Falcon Device Control** | Políticas de bloqueio e liberação de periféricos e dispositivos de armazenamento USB |
-| 20 | **Falcon Firewall Management** | Gerenciamento centralizado de regras de firewall de sistema operacional |
-| 21 | **Falcon FileVantage** | Monitoramento de integridade de arquivos críticos e registros do sistema (FIM) |
-| 22 | **Falcon Forensics** | Coleta de evidências forenses e triagem aprofundada pós-incidente |
-| 23 | **Falcon Overwatch** | Threat hunting contínuo conduzido por especialistas humanos da CrowdStrike |
-| 24 | **Falcon Scripts and Real Time Response**| Comandos RTR em tempo real, scripts PowerShell/Bash e remediação remota |
-| 25 | **Falcon Recon and Recon+** | Monitoramento de inteligência em dark web, credenciais vazadas e marcas |
-| 26 | **CrowdStrike Falcon APIs** | Documentação técnica de APIs REST, Swagger, OAuth2 e webhooks |
-| 27 | **Falcon Platform Architecture** | Infraestrutura global, CID, RFC, gateways, limites de retenção e quotas |
-| 28 | **Host and User Administration** | Gestão de usuários, RBAC, SCIM, grupos de hosts e chaves de instalação |
-| 29 | **CrowdStrike Integrations and Connectors** | Conectores com AWS, Azure, GCP, Splunk, ServiceNow, Jira e SIEMs |
-| 30 | **Falcon Security Operations and Triage** | Gestão de incidentes, ciclo de vida de alertas e investigações no console |
+| :- | :--- | :--- |
+| 1 | **AI Detection and Response** | Proteção, detecção e resposta para modelos de IA, LLMs e prompts |
+| 2 | **Audit Logs** | Logs de auditoria de ações administrativas, sessões RTR e chaves de API |
+| 3 | **Browser Security** | Segurança de extensões de navegador, sessões web e proteção contra phishing |
+| 4 | **Charlotte AI** | Assistente de IA generativa para investigações, CQL e Agentic Workflows |
+| 5 | **Cloud Security** | Falcon Cloud Security (CNAPP, CSPM, CWP, CIEM, ASPM), AWS/Azure/GCP/OCI, K8s e containers |
+| 6 | **Counter Adversary Operations** | Threat Intelligence, perfis de adversários, IOCs, FalconX Sandbox, MalQuery e Recon |
+| 7 | **CrowdStrike APIs** | OAuth2 API clients, escopos, REST/GraphQL/Event Streams APIs e SDKs (18 divisões) |
+| 8 | **CrowdStrike Store** | Ecossistema CrowdStrike Store, apps parceiros e plugins |
+| 9 | **Data Security** | Falcon Data Protection (DLP), descoberta de dados sensíveis e controle de exfiltração |
+| 10 | **Endpoint Security** | Falcon Prevent (NGAV), Insight (EDR), Prevention/Response Policies, RTR, Device Control, Firewall e Exclusions |
+| 11 | **Event Investigation** | Investigação de detecções, Incident Workbench, Threat Graph e Advanced Event Search |
+| 12 | **Exposure Management** | Falcon Spotlight (CVE/ExPRT.AI), Falcon Discover, Falcon Surface (EASM) e Attack Path Analysis |
+| 13 | **Falcon Guardian** | Monitoramento de agentes de IA no ambiente, skills e acesso a ferramentas |
+| 14 | **Falcon Main View** | Painéis executivos principais, CrowdScore e visão consolidada de postura |
+| 15 | **Falcon Management** | Usuários, RBAC, SSO/SAML, Host Groups e Falcon Flight Control (multi-CID/MSSP) |
+| 16 | **Falcon Onum** | Pipelines de telemetria em tempo real, Listeners, Actions e Data Sinks para Next-Gen SIEM |
+| 17 | **Falcon Shield** | SSPM (SaaS Security Posture Management), apps OAuth e riscos de identidade SaaS |
+| 18 | **File Integrity Monitoring** | Falcon FileVantage: monitoramento em tempo real de arquivos, diretórios e registro Windows |
+| 19 | **Foundry** | Plataforma Falcon Foundry para apps customizados, Functions, Collections, UI Extensions e CLI |
+| 20 | **Fusion SOAR** | Playbooks, workflows, gatilhos, condições e orquestração automatizada de resposta |
+| 21 | **Identity Protection and MFA** | Falcon Identity Protection (ITDR), AD/Entra ID/Okta, acesso condicional e MFA |
+| 22 | **IT Automation** | Falcon for IT: live osquery, execução remota de scripts na frota e deployments |
+| 23 | **Managed Detection and Response** | Falcon Complete MDR e Falcon OverWatch managed threat hunting |
+| 24 | **New Falcon console experience** | Nova experiência de console (Kestrel), Workspaces e navegação unificada (`New Experience`) |
+| 25 | **Next-Gen SIEM** | LogScale, Data Connectors, Parsers, Correlation Rules (13k+ templates), Lookup Files e Cases |
+| 26 | **Third-Party Integrations** | Integrações de terceiros, conectores e ingestão (`ft:publicationId=KawajsUgcAyPYxW~C8lFRA`) |
+| 27 | **Sensor Deployment and Maintenance** | Instalação/requisitos (Windows, Linux, Mac, K8s/Falcon Operator), Sensor/Content Update Policies e RFM |
+| 28 | **Sensor Events Search** | Dicionário completo de telemetria (`event_simpleName`) nas **13 subcategorias** (incluindo `esxi`) |
+| 29 | **Tools and Reference** | Utilitários de diagnóstico (CsDiag, Uninstall Tool), certificados e guias de referência |
+| 30 | **XIoT Security** | Segurança ICS/OT/IoT industrial e sensores Long-Term Visibility (LTV) |
+| 31 | **CrowdStrike Query Language** | Sintaxe completa CQL / LogScale (`ft:sourceId=crowdstrike_query_language`), funções e agregações |
 
 ---
 

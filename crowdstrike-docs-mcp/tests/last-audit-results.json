@@ -1,0 +1,304 @@
+{
+  "executedAt": "2026-11-19T20:45:36.589Z",
+  "completedAt": "2026-11-19T20:46:20.032Z",
+  "overallStatus": "PASS",
+  "summary": {
+    "totalSuites": 4,
+    "totalTests": 21,
+    "totalPassed": 21,
+    "totalFailed": 0,
+    "totalDurationMs": 43438
+  },
+  "suites": [
+    {
+      "suiteName": "Suite 1: Auth & Freshness Guardian",
+      "total": 7,
+      "passed": 7,
+      "failed": 0,
+      "durationMs": 9888,
+      "tests": [
+        {
+          "id": "T1.1",
+          "title": "Empty CROWDSTRIKE_MCP_HOME blocks all 7 query/verify tools with CROWDSTRIKE_AUTH_REQUIRED",
+          "status": "PASS",
+          "durationMs": 1034,
+          "details": {
+            "blockedToolsCount": 7
+          }
+        },
+        {
+          "id": "T1.2",
+          "title": "Forged/expired session.json cookies are rejected live against docs.crowdstrike.com",
+          "status": "PASS",
+          "durationMs": 1996,
+          "details": {
+            "forgedRejected": true
+          }
+        },
+        {
+          "id": "T1.3",
+          "title": "CloudFront-Policy expiry parser accurately flags expired vs active Swagger cookies",
+          "status": "PASS",
+          "durationMs": 2,
+          "details": {
+            "expiredAt": "2026-11-19T19:45:39.000Z",
+            "validAt": "2026-11-19T21:45:39.000Z"
+          }
+        },
+        {
+          "id": "T1.4",
+          "title": "Live crowdstrike_auth_status verifies active SSO session and truthful CloudFront status",
+          "status": "PASS",
+          "durationMs": 1583,
+          "details": {
+            "realmName": "us-1",
+            "user": "Lucas Rizzardi",
+            "swaggerCloudFrontCookiesActive": false,
+            "swaggerCloudFrontExpiresAt": "2026-11-18T19:32:14.000Z"
+          }
+        },
+        {
+          "id": "T1.5",
+          "title": "Zero-cache freshness proof: sequential TOC and search calls produce cacheBypassed=true and increasing timestamps",
+          "status": "PASS",
+          "durationMs": 4937,
+          "details": {
+            "tocDeltaMs": 1053,
+            "searchDeltaMs": 720
+          }
+        },
+        {
+          "id": "T1.6",
+          "title": "Antigravity Auth & Freshness Hook enforces session presence on PreToolUse & SessionStart",
+          "status": "PASS",
+          "durationMs": 335,
+          "details": {
+            "hookAssertions": 5
+          }
+        },
+        {
+          "id": "T1.7",
+          "title": "Support Portal client removes hardcoded user names, disables CDP cache, and guards /s/login/ redirects",
+          "status": "PASS",
+          "durationMs": 1,
+          "details": {
+            "verifiedInDistSupportClient": true
+          }
+        }
+      ]
+    },
+    {
+      "suiteName": "Suite 2: Full Category & API Coverage",
+      "total": 5,
+      "passed": 5,
+      "failed": 0,
+      "durationMs": 21012,
+      "tests": [
+        {
+          "id": "T2.1",
+          "title": "Live portal taxonomy matches >40k docs, all 5 ft:sourceId sources, 3 deliverable types, and 13 Sensor Events subcategories (incl. esxi)",
+          "status": "PASS",
+          "durationMs": 1008,
+          "details": {
+            "totalDocumentsInPortal": 49991,
+            "liveSourcesCount": 5,
+            "sensorEventsSubCategories": 13
+          }
+        },
+        {
+          "id": "T2.2",
+          "title": "All 31 official documentation topics pass live search (>0) and live TOC (>0), incl. Third-Party Integrations & CQL",
+          "status": "PASS",
+          "durationMs": 6944,
+          "details": {
+            "topicsPassed": 31,
+            "thirdPartyIntegrationsCount": 266,
+            "cqlCount": 2954
+          }
+        },
+        {
+          "id": "T2.3",
+          "title": "ChromeDevTools Fluid Topics endpoints (get_page by URL/IDs, NGSIEM templates source_filter, Release Notes)",
+          "status": "PASS",
+          "durationMs": 3922,
+          "details": {
+            "pageByUrlTitle": "Sensor Deployment and Maintenance",
+            "templatesMatches": 299,
+            "releaseNotesMatches": 2413
+          }
+        },
+        {
+          "id": "T2.4",
+          "title": "All 18 CrowdStrike API sections & Swagger collections verified (zero duplicates + multi-cloud URLs)",
+          "status": "PASS",
+          "durationMs": 3671,
+          "details": {
+            "apiSectionsVerified": 18,
+            "totalSwaggerEndpoints": 2436,
+            "totalNormalizedCollections": 206,
+            "representativeCollectionsTested": 18,
+            "realmsVerified": [
+              "us-1",
+              "us-2",
+              "eu-1",
+              "sa-1",
+              "us-gov-1"
+            ]
+          }
+        },
+        {
+          "id": "T2.5",
+          "title": "sweep_category_solutions comprehensively sweeps Endpoint Security, Next-Gen SIEM, and Cloud Security",
+          "status": "PASS",
+          "durationMs": 4596,
+          "details": [
+            {
+              "topic": "Endpoint Security",
+              "tocChildren": 8,
+              "productDocs": 1489,
+              "apiRef": 3056,
+              "releaseNotes": 417,
+              "swaggerCollections": 20
+            },
+            {
+              "topic": "Next-Gen SIEM",
+              "tocChildren": 17,
+              "productDocs": 5589,
+              "apiRef": 855,
+              "releaseNotes": 244,
+              "swaggerCollections": 7
+            },
+            {
+              "topic": "Cloud Security",
+              "tocChildren": 15,
+              "productDocs": 3219,
+              "apiRef": 2623,
+              "releaseNotes": 589,
+              "swaggerCollections": 18
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "suiteName": "Suite 3: Multi-Agent Organogram & Cross-Stack Correlation",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "durationMs": 4451,
+      "tests": [
+        {
+          "id": "T3.1",
+          "title": "Enterprise Organogram validates 58 agents (1+2+6+31+18), bidirectional reportsTo/manages integrity, and 1:1 coverage",
+          "status": "PASS",
+          "durationMs": 0,
+          "details": {
+            "totalAgents": 58,
+            "crossStackPatterns": 12,
+            "referentialIntegrity": "OK"
+          }
+        },
+        {
+          "id": "T3.2",
+          "title": "Cross-Stack Scenario A: Sensor Telemetry -> Falcon Onum -> Next-Gen SIEM -> CQL -> Fusion SOAR -> RTR & APIs",
+          "status": "PASS",
+          "durationMs": 1619,
+          "details": {
+            "patternId": "telemetry-pipeline-siem-soar-rtr-api",
+            "packetsValidated": 7,
+            "correlationContractsCount": 6
+          }
+        },
+        {
+          "id": "T3.3",
+          "title": "Cross-Stack Scenario B: Identity Protection -> DC Sensor Deployment -> Falcon Management -> Fusion SOAR -> Identity APIs",
+          "status": "PASS",
+          "durationMs": 933,
+          "details": {
+            "patternId": "identity-dc-sensor-rbac-soar-api",
+            "modulesCorrelated": 5,
+            "identityApiEndpoints": 10
+          }
+        },
+        {
+          "id": "T3.4",
+          "title": "Cross-Stack Scenario C: Cloud Security K8s -> Falcon Operator Sensor -> Exposure Management -> Cloud Security APIs",
+          "status": "PASS",
+          "durationMs": 1134,
+          "details": {
+            "patternId": "cloud-k8s-operator-exposure-apis",
+            "modulesCorrelated": 4,
+            "k8sApiEndpoints": 64
+          }
+        }
+      ]
+    },
+    {
+      "suiteName": "Suite 4: Output Auditor Anti-Hallucination",
+      "total": 5,
+      "passed": 5,
+      "failed": 0,
+      "durationMs": 8087,
+      "tests": [
+        {
+          "id": "T4.1",
+          "title": "Grounded output (real URLs, real endpoints on active realm, real topics, real terms) passes with score 100",
+          "status": "PASS",
+          "durationMs": 2602,
+          "details": {
+            "verdict": "PASS",
+            "groundingScore": 100,
+            "totalChecks": 12
+          }
+        },
+        {
+          "id": "T4.2",
+          "title": "Detects fabricated docs.crowdstrike.com URL (strict live verification without fuzzy fallback)",
+          "status": "PASS",
+          "durationMs": 525,
+          "details": {
+            "verdict": "FAIL_HALLUCINATION_DETECTED",
+            "reason": "URL did not resolve to any live article or map in docs.crowdstrike.com"
+          }
+        },
+        {
+          "id": "T4.3",
+          "title": "Detects fabricated Swagger endpoint and wrong HTTP verb on valid endpoint",
+          "status": "PASS",
+          "durationMs": 384,
+          "details": {
+            "verdict": "FAIL_HALLUCINATION_DETECTED",
+            "fakeErrors": [
+              "Endpoint not found in Swagger for operationId=\"FakeListAlertsV99\" and path=\"/alerts/v99/fake-list\"."
+            ],
+            "methodErrors": [
+              "HTTP method \"GET\" is invalid for \"/alerts/combined/alerts/v1\". Supported method(s): POST (PostCombinedAlertsV1)."
+            ]
+          }
+        },
+        {
+          "id": "T4.4",
+          "title": "Detects cloud realm host mismatch (US-1 host in EU-1 context) and deprecated Swagger endpoint",
+          "status": "PASS",
+          "durationMs": 770,
+          "details": {
+            "realmMismatchVerdict": "FAIL_HALLUCINATION_DETECTED",
+            "deprecatedVerdict": "NEEDS_REVISION",
+            "deprecatedWarning": "Endpoint PostAggregatesAlertsV1 (POST /alerts/aggregates/alerts/v1) is marked DEPRECATED in Swagger."
+          }
+        },
+        {
+          "id": "T4.5",
+          "title": "Detects hallucinated official topic name and fabricated Falcon product feature",
+          "status": "PASS",
+          "durationMs": 1657,
+          "details": {
+            "verdict": "FAIL_HALLUCINATION_DETECTED",
+            "topicReason": "\"Falcon Platform Architecture\" is not an official CrowdStrike documentation topic/category in docs.crowdstrike.com.",
+            "claimReason": "Term \"Falcon Quantum HyperShield 9000\" could not be grounded in live CrowdStrike documentation (topic: Endpoint Security)."
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crowdstrike-docs-mcp.local/schemas/evidence-packet.schema.json",
+  "title": "CrowdStrike Specialist Evidence Packet & Audit Report",
+  "description": "Structured contract exchanged between Tier 3 Specialists, Tier 2 Domain Leads, Tier 0 Coordinator, and Tier 1 Output Auditor.",
+  "type": "object",
+  "required": [
+    "agentId",
+    "role",
+    "freshness",
+    "findings",
+    "citations",
+    "correlationKeys"
+  ],
+  "properties": {
+    "agentId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Registered agent ID from agents-registry.json (e.g., spec-doc-next-gen-siem)."
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "coordinator",
+        "governance",
+        "domain_lead",
+        "doc_specialist",
+        "api_specialist"
+      ]
+    },
+    "topicOrSection": {
+      "type": "string",
+      "description": "Official CrowdStrike topic or API section covered."
+    },
+    "freshness": {
+      "type": "object",
+      "required": ["fetchedAt", "cacheBypassed", "realmName", "authenticatedUser"],
+      "properties": {
+        "fetchedAt": { "type": "string", "format": "date-time" },
+        "cacheBypassed": { "type": "boolean", "const": true },
+        "realmName": { "type": "string" },
+        "authenticatedUser": { "type": "string" },
+        "sessionVerifiedAt": { "type": "string" }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claim", "evidenceUrl", "sourceTool"],
+        "properties": {
+          "claim": { "type": "string" },
+          "evidenceUrl": { "type": "string", "pattern": "^https://(docs|assets\\.falcon)\\.crowdstrike\\.(com|mil)/" },
+          "sourceTool": {
+            "type": "string",
+            "enum": [
+              "search_documentation",
+              "get_page",
+              "list_documentation_topics",
+              "sweep_category_solutions",
+              "search_api_endpoints",
+              "get_api_endpoint_spec",
+              "support_search_kb",
+              "support_get_article",
+              "support_get_case"
+            ]
+          },
+          "exactTerms": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "apiEndpoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["operationId", "method", "path", "fullEndpointUrl"],
+        "properties": {
+          "operationId": { "type": "string" },
+          "method": { "type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+          "path": { "type": "string" },
+          "fullEndpointUrl": { "type": "string" },
+          "swaggerUrl": { "type": "string" },
+          "oauth2Scopes": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "citations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "url"],
+        "properties": {
+          "title": { "type": "string" },
+          "url": { "type": "string" },
+          "topicName": { "type": "string" }
+        }
+      }
+    },
+    "correlationKeys": {
+      "type": "array",
+      "description": "Shared Falcon identifiers linking this module to dependent modules (e.g., aid, cid, event_simpleName, host_group_id, policy_id, operationId, workflow_id).",
+      "items": { "type": "string" }
+    },
+    "dependenciesTriggered": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "auditResult": {
+      "type": "object",
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": ["PASS", "NEEDS_REVISION", "FAIL_HALLUCINATION_DETECTED"]
+        },
+        "groundingScore": { "type": "number", "minimum": 0, "maximum": 100 },
+        "failedChecks": { "type": "integer", "minimum": 0 },
+        "warningsCount": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

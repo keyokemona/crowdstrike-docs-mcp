@@ -138,6 +138,13 @@ export function resolveCloudEnvironment(realmOrAlias?: string): CloudEnvironment
   return CLOUD_ENVIRONMENTS["us-1"];
 }
 
+export function normalizeCollectionName(rawTag: string): string {
+  return String(rawTag || "general")
+    .trim()
+    .toLowerCase()
+    .replace(/[-\s]+/g, "_");
+}
+
 export interface SwaggerParameter {
   name: string;
   in: string;
@@ -159,6 +166,7 @@ export interface SwaggerEndpointEntry {
   path: string;
   description: string;
   collection: string;
+  swaggerTag?: string;
   parameters: SwaggerParameter[];
   deprecated?: boolean;
 }
@@ -167,6 +175,41 @@ export interface PayloadTemplateEntry {
   functionName: string;
   summary: string;
   jsonTemplate: string;
+}
+
+export interface SwaggerFreshnessInfo {
+  source: "live_cloud_fetched" | "live_cloud_file" | "bundled_catalog_fallback";
+  realm: string;
+  liveSwaggerVersion?: string;
+  liveSwaggerUpdatedAt?: string;
+  bundledCatalogGeneratedAt?: string;
+  cloudFrontCookiesValid: boolean;
+  syncedNow: boolean;
+  warning?: string;
+}
+
+export interface EndpointClaimVerification {
+  input: {
+    operation_id?: string;
+    method?: string;
+    path?: string;
+    full_url?: string;
+  };
+  exists: boolean;
+  methodMatches: boolean;
+  cloudHostMatches: boolean;
+  deprecated: boolean;
+  matchedEndpoint?: {
+    operationId: string;
+    method: string;
+    path: string;
+    fullEndpointUrl: string;
+    swaggerUrl: string;
+    collection: string;
+  };
+  warnings: string[];
+  errors: string[];
+  suggestions?: Array<{ operationId: string; method: string; path: string }>;
 }
 
 interface CatalogDataFile {
@@ -179,96 +222,152 @@ interface CatalogDataFile {
 export class SwaggerCatalogManager {
   private endpoints: SwaggerEndpointEntry[] = [];
   private payloadsByModule: Record<string, PayloadTemplateEntry[]> = {};
-  private loaded = false;
+  private loadedRealm: string | null = null;
+  private loadedLiveMtimeMs: number | null = null;
+  private bundledGeneratedAt: string | undefined;
+  private liveSwaggerVersion: string | undefined;
+  private liveSwaggerUpdatedAt: string | undefined;
+  private liveFileExists = false;
   private readonly userCacheDir: string;
 
   constructor() {
-    this.userCacheDir = path.join(os.homedir(), ".crowdstrike-docs-mcp");
+    this.userCacheDir = process.env.CROWDSTRIKE_MCP_HOME
+      ? path.resolve(process.env.CROWDSTRIKE_MCP_HOME)
+      : path.join(os.homedir(), ".crowdstrike-docs-mcp");
   }
 
-  private ensureLoaded(realm?: string): void {
-    if (!this.loaded) {
-      const candidatePaths = [
-        path.resolve(__dirname, "data", "swagger-catalog.json"),
-        path.resolve(__dirname, "..", "src", "data", "swagger-catalog.json")
-      ];
-      for (const p of candidatePaths) {
-        if (fs.existsSync(p)) {
-          try {
-            const raw = fs.readFileSync(p, "utf-8");
-            const parsed = JSON.parse(raw) as CatalogDataFile;
-            this.endpoints = Array.isArray(parsed.endpoints) ? parsed.endpoints : [];
-            this.payloadsByModule = parsed.payloadsByModule || {};
-            this.loaded = true;
-            break;
-          } catch {
-            // Try next candidate
-          }
-        }
-      }
-    }
-
-    if (realm) {
-      this.mergeLiveCachedSwagger(realm);
-    }
-  }
-
-  private mergeLiveCachedSwagger(realm: string): void {
+  private reloadForRealm(realm?: string): void {
     const env = resolveCloudEnvironment(realm);
     const liveCachePath = path.join(this.userCacheDir, `swagger-${env.realm}.json`);
-    if (!fs.existsSync(liveCachePath)) {
+    const currentLiveMtimeMs = fs.existsSync(liveCachePath)
+      ? fs.statSync(liveCachePath).mtimeMs
+      : null;
+
+    if (
+      this.loadedRealm === env.realm &&
+      this.loadedLiveMtimeMs === currentLiveMtimeMs &&
+      this.endpoints.length > 0
+    ) {
       return;
     }
-    try {
-      const raw = fs.readFileSync(liveCachePath, "utf-8");
-      const spec = JSON.parse(raw) as any;
-      if (!spec || typeof spec.paths !== "object") return;
 
-      const existingKeys = new Set(
-        this.endpoints.map((e) => `${e.method}:${e.path}:${e.operationId}`)
-      );
+    const endpointMap = new Map<string, SwaggerEndpointEntry>();
+    this.payloadsByModule = {};
+    this.bundledGeneratedAt = undefined;
+    this.liveSwaggerVersion = undefined;
+    this.liveSwaggerUpdatedAt = undefined;
+    this.liveFileExists = false;
 
-      for (const [epPath, methodsObj] of Object.entries<any>(spec.paths)) {
-        if (!methodsObj || typeof methodsObj !== "object") continue;
-        for (const [httpMethod, opObj] of Object.entries<any>(methodsObj)) {
-          const upperMethod = httpMethod.toUpperCase();
-          if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) continue;
-          if (!opObj || typeof opObj !== "object") continue;
-
-          const operationId = opObj.operationId || `${upperMethod}_${epPath}`;
-          const key = `${upperMethod}:${epPath}:${operationId}`;
-          if (existingKeys.has(key)) continue;
-
-          const tag =
-            Array.isArray(opObj.tags) && opObj.tags[0]
-              ? String(opObj.tags[0])
-              : "general";
-          const modName = tag.replace(/-/g, "_");
-
-          this.endpoints.push({
-            module: modName,
-            operationId,
-            method: upperMethod,
-            path: epPath,
-            description: opObj.description || opObj.summary || "",
-            collection: tag,
-            parameters: Array.isArray(opObj.parameters) ? opObj.parameters : [],
-            deprecated: Boolean(opObj.deprecated)
-          });
-          existingKeys.add(key);
+    const candidatePaths = [
+      path.resolve(__dirname, "data", "swagger-catalog.json"),
+      path.resolve(__dirname, "..", "src", "data", "swagger-catalog.json")
+    ];
+    for (const p of candidatePaths) {
+      if (fs.existsSync(p)) {
+        try {
+          const raw = fs.readFileSync(p, "utf-8");
+          const parsed = JSON.parse(raw) as CatalogDataFile;
+          this.bundledGeneratedAt = parsed.generatedAt;
+          const bundled = Array.isArray(parsed.endpoints) ? parsed.endpoints : [];
+          for (const ep of bundled) {
+            const rawTag = ep.swaggerTag || ep.collection || ep.module || "general";
+            const normCol = normalizeCollectionName(rawTag);
+            const normalized: SwaggerEndpointEntry = {
+              ...ep,
+              collection: normCol,
+              module: normalizeCollectionName(ep.module || normCol),
+              swaggerTag: ep.swaggerTag || rawTag.replace(/_/g, "-")
+            };
+            const key = `${normalized.method.toUpperCase()}:${normalized.path}:${normalized.operationId}`;
+            endpointMap.set(key, normalized);
+          }
+          this.payloadsByModule = parsed.payloadsByModule || {};
+          break;
+        } catch {
+          // Try next candidate
         }
       }
-    } catch {
-      // Ignore malformed live cache
     }
+
+    if (fs.existsSync(liveCachePath)) {
+      try {
+        const stat = fs.statSync(liveCachePath);
+        const raw = fs.readFileSync(liveCachePath, "utf-8");
+        const spec = JSON.parse(raw) as any;
+        if (spec && typeof spec.paths === "object") {
+          this.liveFileExists = true;
+          this.liveSwaggerVersion = spec.info?.version;
+          this.liveSwaggerUpdatedAt = new Date(stat.mtimeMs).toISOString();
+
+          for (const [epPath, methodsObj] of Object.entries<any>(spec.paths)) {
+            if (!methodsObj || typeof methodsObj !== "object") continue;
+            for (const [httpMethod, opObj] of Object.entries<any>(methodsObj)) {
+              const upperMethod = httpMethod.toUpperCase();
+              if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) continue;
+              if (!opObj || typeof opObj !== "object") continue;
+
+              const operationId = opObj.operationId || `${upperMethod}_${epPath}`;
+              const rawTag =
+                Array.isArray(opObj.tags) && opObj.tags[0]
+                  ? String(opObj.tags[0])
+                  : "general";
+              const normCol = normalizeCollectionName(rawTag);
+              const key = `${upperMethod}:${epPath}:${operationId}`;
+
+              // Live Swagger spec OVERWRITES bundled catalog entries cleanly
+              endpointMap.set(key, {
+                module: normCol,
+                operationId,
+                method: upperMethod,
+                path: epPath,
+                description: opObj.description || opObj.summary || "",
+                collection: normCol,
+                swaggerTag: rawTag,
+                parameters: Array.isArray(opObj.parameters) ? opObj.parameters : [],
+                deprecated: Boolean(opObj.deprecated)
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed live cache
+      }
+    }
+
+    this.endpoints = Array.from(endpointMap.values());
+    this.loadedRealm = env.realm;
+    this.loadedLiveMtimeMs = currentLiveMtimeMs;
+  }
+
+  private extractCookieValue(cookieHeader: string, cookieName: string): string | undefined {
+    if (!cookieHeader) return undefined;
+    for (const part of cookieHeader.split(";")) {
+      const trimmed = part.trim();
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx > 0 && trimmed.slice(0, eqIdx).trim() === cookieName) {
+        return trimmed.slice(eqIdx + 1).trim();
+      }
+    }
+    return undefined;
   }
 
   public hasCloudFrontCookies(cookieHeader: string): boolean {
     if (!cookieHeader) return false;
-    return (
-      cookieHeader.includes("CloudFront-Key-Pair-Id=") &&
-      cookieHeader.includes("CloudFront-Signature=")
-    );
+    const keyPair = this.extractCookieValue(cookieHeader, "CloudFront-Key-Pair-Id");
+    const sig = this.extractCookieValue(cookieHeader, "CloudFront-Signature");
+    const policy = this.extractCookieValue(cookieHeader, "CloudFront-Policy");
+    if (!keyPair || !sig || !policy) return false;
+    try {
+      const b64 = policy.replace(/-/g, "+").replace(/_/g, "=").replace(/~/g, "/");
+      const decoded = JSON.parse(Buffer.from(b64, "base64").toString("utf-8")) as any;
+      const epoch = decoded?.Statement?.[0]?.Condition?.DateLessThan?.["AWS:EpochTime"];
+      if (typeof epoch === "number" && Number.isFinite(epoch)) {
+        return epoch * 1000 > Date.now();
+      }
+      return false;
+    } catch {
+      return false;
+    }
   }
 
   public async trySyncLiveSwaggerFromCloud(
@@ -276,10 +375,12 @@ export class SwaggerCatalogManager {
     realm?: string
   ): Promise<{ synced: boolean; sourceUrl?: string; cachedFilePath?: string; message: string }> {
     const env = resolveCloudEnvironment(realm);
+    this.reloadForRealm(env.realm);
+
     if (!this.hasCloudFrontCookies(cookieHeader)) {
       return {
         synced: false,
-        message: `Cookies CloudFront de sessão do Falcon Console não presentes atualmente para ${env.label}. Utilizando catálogo Swagger oficial integrado (${this.getStats(env.realm).totalEndpoints} endpoints) + documentação ao vivo em docs.crowdstrike.com.`
+        message: `Cookies CloudFront de sessão do Falcon Console ausentes ou expirados para ${env.label}. Execute \`crowdstrike_login\` com \`open_swagger: true\` para sincronizar o Swagger ao vivo.`
       };
     }
 
@@ -288,6 +389,8 @@ export class SwaggerCatalogManager {
         headers: {
           cookie: cookieHeader,
           accept: "application/json",
+          "cache-control": "no-cache, no-store, max-age=0",
+          pragma: "no-cache",
           "user-agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
         }
@@ -297,9 +400,15 @@ export class SwaggerCatalogManager {
         const text = await res.text();
         const parsed = JSON.parse(text);
         if (parsed && (parsed.swagger || parsed.openapi || parsed.paths)) {
+          if (!fs.existsSync(this.userCacheDir)) {
+            fs.mkdirSync(this.userCacheDir, { recursive: true });
+          }
           const cacheFile = path.join(this.userCacheDir, `swagger-${env.realm}.json`);
-          fs.writeFileSync(cacheFile, text, "utf-8");
-          this.mergeLiveCachedSwagger(env.realm);
+          const tmpFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp`;
+          fs.writeFileSync(tmpFile, text, "utf-8");
+          fs.renameSync(tmpFile, cacheFile);
+          this.loadedRealm = null; // force reload from new live file
+          this.reloadForRealm(env.realm);
           return {
             synced: true,
             sourceUrl: env.swaggerJsonUrl,
@@ -309,12 +418,76 @@ export class SwaggerCatalogManager {
         }
       }
     } catch {
-      // Fallback to built-in catalog
+      // Fallback to existing live file or built-in catalog
     }
 
     return {
       synced: false,
-      message: `Utilizando catálogo Swagger oficial integrado (${this.getStats(env.realm).totalEndpoints} endpoints) para a instância ${env.label}.`
+      message: `Não foi possível baixar o Swagger ao vivo de ${env.swaggerJsonUrl}. Utilizando ${this.liveFileExists ? "especificação salva anteriormente" : "catálogo Swagger oficial integrado"} (${this.getStats(env.realm).totalEndpoints} endpoints) para ${env.label}.`
+    };
+  }
+
+  public async ensureFreshSwagger(
+    cookieHeader: string,
+    realm?: string,
+    forceRefresh = false
+  ): Promise<SwaggerFreshnessInfo> {
+    const env = resolveCloudEnvironment(realm);
+    this.reloadForRealm(env.realm);
+
+    const liveCachePath = path.join(this.userCacheDir, `swagger-${env.realm}.json`);
+    const cfValid = this.hasCloudFrontCookies(cookieHeader);
+
+    let ageMs = Infinity;
+    if (fs.existsSync(liveCachePath)) {
+      ageMs = Date.now() - fs.statSync(liveCachePath).mtimeMs;
+    }
+
+    const ONE_HOUR_MS = 60 * 60 * 1000;
+    let syncedNow = false;
+
+    if (cfValid && (forceRefresh || !fs.existsSync(liveCachePath) || ageMs > ONE_HOUR_MS)) {
+      const syncRes = await this.trySyncLiveSwaggerFromCloud(cookieHeader, env.realm);
+      syncedNow = syncRes.synced;
+      this.reloadForRealm(env.realm);
+    }
+
+    if (syncedNow) {
+      return {
+        source: "live_cloud_fetched",
+        realm: env.realm,
+        liveSwaggerVersion: this.liveSwaggerVersion,
+        liveSwaggerUpdatedAt: this.liveSwaggerUpdatedAt,
+        bundledCatalogGeneratedAt: this.bundledGeneratedAt,
+        cloudFrontCookiesValid: cfValid,
+        syncedNow: true
+      };
+    }
+
+    if (this.liveFileExists) {
+      return {
+        source: "live_cloud_file",
+        realm: env.realm,
+        liveSwaggerVersion: this.liveSwaggerVersion,
+        liveSwaggerUpdatedAt: this.liveSwaggerUpdatedAt,
+        bundledCatalogGeneratedAt: this.bundledGeneratedAt,
+        cloudFrontCookiesValid: cfValid,
+        syncedNow: false,
+        ...(!cfValid
+          ? {
+              warning: `CloudFront Swagger cookies ausentes/expirados; utilizando arquivo Swagger local de ${this.liveSwaggerUpdatedAt || "data desconhecida"} mesclado ao catálogo oficial. Para atualizar diretamente da nuvem ${env.label}, execute \`crowdstrike_login(open_swagger: true)\`.`
+            }
+          : {})
+      };
+    }
+
+    return {
+      source: "bundled_catalog_fallback",
+      realm: env.realm,
+      bundledCatalogGeneratedAt: this.bundledGeneratedAt,
+      cloudFrontCookiesValid: cfValid,
+      syncedNow: false,
+      warning: `Utilizando catálogo Swagger integrado (${this.bundledGeneratedAt || "estático"}) pois os cookies CloudFront para ${env.label} não estão ativos. Execute \`crowdstrike_login(open_swagger: true)\` para baixar a especificação ao vivo.`
     };
   }
 
@@ -325,7 +498,7 @@ export class SwaggerCatalogManager {
     totalCollections: number;
     collections: Array<{ collection: string; module: string; count: number }>;
   } {
-    this.ensureLoaded(realm);
+    this.reloadForRealm(realm);
     let prod = 0;
     let dep = 0;
     const colMap = new Map<string, { collection: string; module: string; count: number }>();
@@ -362,7 +535,7 @@ export class SwaggerCatalogManager {
   }
 
   public buildSwaggerDeepLink(env: CloudEnvironmentInfo, ep: SwaggerEndpointEntry): string {
-    const tagSlug = ep.collection.replace(/_/g, "-");
+    const tagSlug = ep.swaggerTag || ep.collection.replace(/_/g, "-");
     return `${env.swaggerHtmlUrl}#/${tagSlug}/${ep.operationId}`;
   }
 
@@ -375,12 +548,12 @@ export class SwaggerCatalogManager {
     limit?: number;
   }) {
     const env = resolveCloudEnvironment(params.realm);
-    this.ensureLoaded(env.realm);
+    this.reloadForRealm(env.realm);
 
     const includeDeprecated = params.includeDeprecated ?? false;
     const methodFilter = params.method ? params.method.trim().toUpperCase() : undefined;
     const collectionFilter = params.collection
-      ? params.collection.trim().toLowerCase().replace(/[-\s]+/g, "_")
+      ? normalizeCollectionName(params.collection)
       : undefined;
     const limit = Math.min(Math.max(params.limit ?? 15, 1), 50);
 
@@ -397,8 +570,8 @@ export class SwaggerCatalogManager {
       if (methodFilter && ep.method !== methodFilter) continue;
 
       if (collectionFilter) {
-        const epCol = ep.collection.toLowerCase().replace(/[-\s]+/g, "_");
-        const epMod = ep.module.toLowerCase().replace(/[-\s]+/g, "_");
+        const epCol = ep.collection;
+        const epMod = ep.module;
         if (
           epCol !== collectionFilter &&
           epMod !== collectionFilter &&
@@ -452,7 +625,7 @@ export class SwaggerCatalogManager {
 
       if (matchedTokens === 0) continue;
       if (matchedTokens === tokens.length) {
-        score += 40; // Bonus for matching all search terms
+        score += 40;
       }
       if (!ep.deprecated) {
         score += 5;
@@ -500,7 +673,7 @@ export class SwaggerCatalogManager {
     realm?: string;
   }) {
     const env = resolveCloudEnvironment(params.realm);
-    this.ensureLoaded(env.realm);
+    this.reloadForRealm(env.realm);
 
     const opQuery = params.operationId?.trim().toLowerCase();
     const pathQuery = params.path?.trim().toLowerCase();
@@ -539,7 +712,6 @@ export class SwaggerCatalogManager {
     const fullEndpointUrl = `${env.apiBaseUrl}${match.path}`;
     const payloadTemplates = this.payloadsByModule[match.module] || [];
 
-    // Extract FQL filter fields if mentioned in description or filter parameter
     const filterParam = match.parameters.find((p) => p.name === "filter");
     const combinedText = `${match.description}\n${filterParam?.description || ""}`;
     const fqlFields: string[] = [];
@@ -627,7 +799,6 @@ export class SwaggerCatalogManager {
       `const data = await apiRes.json();`
     ].join("\n");
 
-    // Sibling endpoints in the same collection
     const siblingEndpoints = this.endpoints
       .filter(
         (e) =>
@@ -665,6 +836,159 @@ export class SwaggerCatalogManager {
         typescriptFetch: typescriptFetchExample
       },
       siblingEndpointsInCollection: siblingEndpoints
+    };
+  }
+
+  /**
+   * Strict claim verification for the Output Auditor Agent.
+   * Rejects fabricated operationIds/paths, wrong HTTP methods, wrong cloud realm hosts, and flags deprecated endpoints.
+   */
+  public verifyEndpointClaim(params: {
+    operationId?: string;
+    path?: string;
+    method?: string;
+    fullUrl?: string;
+    realm?: string;
+  }): EndpointClaimVerification {
+    const env = resolveCloudEnvironment(params.realm);
+    this.reloadForRealm(env.realm);
+
+    const errors: string[] = [];
+    const warnings: string[] = [];
+
+    let extractedPath = params.path?.trim();
+    let cloudHostMatches = true;
+
+    if (params.fullUrl) {
+      try {
+        const parsed = new URL(params.fullUrl.trim());
+        const expectedHost = new URL(env.apiBaseUrl).host.toLowerCase();
+        if (parsed.host.toLowerCase() !== expectedHost) {
+          cloudHostMatches = false;
+          errors.push(
+            `Cloud instance host mismatch: "${parsed.host}" does not match active realm ${env.label} (${expectedHost}).`
+          );
+        }
+        if (!extractedPath) {
+          extractedPath = parsed.pathname;
+        }
+      } catch {
+        cloudHostMatches = false;
+        errors.push(`Invalid URL format: "${params.fullUrl}"`);
+      }
+    }
+
+    const opLower = params.operationId?.trim().toLowerCase();
+    const pathLower = extractedPath?.toLowerCase();
+    const methodUpper = params.method?.trim().toUpperCase();
+
+    let candidates = this.endpoints;
+    if (opLower && pathLower) {
+      candidates = this.endpoints.filter(
+        (e) => e.operationId.toLowerCase() === opLower && e.path.toLowerCase() === pathLower
+      );
+      if (candidates.length === 0) {
+        // Check if one matches to report clearer mismatch
+        const byOp = this.endpoints.filter((e) => e.operationId.toLowerCase() === opLower);
+        const byPath = this.endpoints.filter((e) => e.path.toLowerCase() === pathLower);
+        if (byOp.length > 0 && byPath.length === 0) {
+          errors.push(
+            `Path "${extractedPath}" does not exist in Swagger; operationId "${params.operationId}" maps to "${byOp[0].path}".`
+          );
+        } else if (byPath.length > 0 && byOp.length === 0) {
+          errors.push(
+            `OperationId "${params.operationId}" does not exist for path "${extractedPath}" (valid operationIds: ${byPath.map((b) => b.operationId).join(", ")}).`
+          );
+        } else {
+          errors.push(
+            `Endpoint not found in Swagger for operationId="${params.operationId}" and path="${extractedPath}".`
+          );
+        }
+      }
+    } else if (opLower) {
+      candidates = this.endpoints.filter((e) => e.operationId.toLowerCase() === opLower);
+      if (candidates.length === 0) {
+        errors.push(`OperationId "${params.operationId}" does not exist in CrowdStrike Swagger.`);
+      }
+    } else if (pathLower) {
+      candidates = this.endpoints.filter((e) => e.path.toLowerCase() === pathLower);
+      if (candidates.length === 0) {
+        errors.push(`Endpoint path "${extractedPath}" does not exist in CrowdStrike Swagger.`);
+      }
+    } else {
+      errors.push("At least one of operation_id, path, or full_url must be provided.");
+      candidates = [];
+    }
+
+    let matched: SwaggerEndpointEntry | undefined;
+    let methodMatches = true;
+
+    if (candidates.length > 0) {
+      if (methodUpper) {
+        matched = candidates.find((c) => c.method.toUpperCase() === methodUpper);
+        if (!matched) {
+          methodMatches = false;
+          const validMethods = candidates.map((c) => `${c.method} (${c.operationId})`).join(", ");
+          errors.push(
+            `HTTP method "${methodUpper}" is invalid for "${candidates[0].path}". Supported method(s): ${validMethods}.`
+          );
+          matched = candidates[0];
+        }
+      } else {
+        matched = candidates[0];
+      }
+    }
+
+    const exists = candidates.length > 0 && methodMatches;
+    const deprecated = Boolean(matched?.deprecated);
+    if (exists && deprecated) {
+      warnings.push(
+        `Endpoint ${matched!.operationId} (${matched!.method} ${matched!.path}) is marked DEPRECATED in Swagger.`
+      );
+    }
+
+    let suggestions: Array<{ operationId: string; method: string; path: string }> | undefined;
+    if (!exists || !methodMatches) {
+      const searchHint = extractedPath || params.operationId || "";
+      if (searchHint) {
+        suggestions = this.searchEndpoints({
+          query: searchHint.replace(/[\/_-]+/g, " "),
+          realm: env.realm,
+          limit: 3
+        }).results.map((r) => ({
+          operationId: r.operationId,
+          method: r.method,
+          path: r.path
+        }));
+      }
+    }
+
+    return {
+      input: {
+        operation_id: params.operationId,
+        method: params.method,
+        path: extractedPath,
+        full_url: params.fullUrl
+      },
+      exists,
+      methodMatches,
+      cloudHostMatches,
+      deprecated,
+      ...(matched && exists
+        ? {
+            matchedEndpoint: {
+              operationId: matched.operationId,
+              method: matched.method,
+              path: matched.path,
+              fullEndpointUrl: `${env.apiBaseUrl}${matched.path}`,
+              swaggerUrl: this.buildSwaggerDeepLink(env, matched),
+              collection: matched.collection
+            }
+          }
+        : {}),
+      warnings,
+      errors,
+      ...(suggestions && suggestions.length > 0 ? { suggestions } : {})
     };
   }
 

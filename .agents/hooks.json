@@ -1,0 +1,23 @@
+{
+  "crowdstrike-auth-freshness-guardian": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/auth-freshness-hook.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/auth-freshness-hook.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

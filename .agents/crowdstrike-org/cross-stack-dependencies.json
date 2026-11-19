@@ -1,0 +1,302 @@
+{
+  "version": "2.0.0",
+  "description": "Cross-stack architectural dependency rules connecting CrowdStrike Falcon documentation modules, API sections, and specialist agents.",
+  "patterns": [
+    {
+      "id": "telemetry-pipeline-siem-soar-rtr-api",
+      "name": "End-to-End Telemetry -> Onum Pipeline -> Next-Gen SIEM CQL -> Fusion SOAR -> RTR Containment & APIs",
+      "triggerKeywords": ["ProcessRollup2", "DnsRequest", "Falcon Onum", "Next-Gen SIEM", "CQL", "correlation rule", "Fusion SOAR", "RTR", "Real Time Response", "Network Containment"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-siem-onum-events",
+        "lead-ai-soar-foundry-platform",
+        "lead-edr-sensor-xiot",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-sensor-events-search",
+        "spec-doc-falcon-onum",
+        "spec-doc-next-gen-siem",
+        "spec-doc-crowdstrike-query-language",
+        "spec-doc-fusion-soar",
+        "spec-doc-endpoint-security",
+        "spec-api-endpoint-security-apis",
+        "spec-api-next-gen-siem-apis",
+        "spec-api-fusion-soar-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-sensor-events-search", "to": "spec-doc-falcon-onum", "sharedKeys": ["event_simpleName", "aid", "cid", "ComputerName"], "reason": "Onum pipelines route, filter, and transform sensor telemetry fields into Next-Gen SIEM parsers." },
+        { "from": "spec-doc-falcon-onum", "to": "spec-doc-next-gen-siem", "sharedKeys": ["repository", "parser", "sourcetype"], "reason": "Next-Gen SIEM correlation rules depend on normalized Onum sink fields." },
+        { "from": "spec-doc-next-gen-siem", "to": "spec-doc-crowdstrike-query-language", "sharedKeys": ["CQL syntax", "join()", "groupBy()", "regex()"], "reason": "Correlation rule logic and detection searches require valid CQL syntax." },
+        { "from": "spec-doc-next-gen-siem", "to": "spec-doc-fusion-soar", "sharedKeys": ["alert_id", "composite_id", "aid"], "reason": "SIEM correlation detections trigger Fusion SOAR playbooks." },
+        { "from": "spec-doc-fusion-soar", "to": "spec-doc-endpoint-security", "sharedKeys": ["aid", "Response Policy", "RTR session_id", "contain"], "reason": "Fusion SOAR containment and RTR actions require Endpoint Security Response Policies with RTR enabled." },
+        { "from": "spec-doc-endpoint-security", "to": "spec-api-endpoint-security-apis", "sharedKeys": ["PerformActionV2", "RTR_InitSession", "RTR_ExecuteActiveResponderCommand", "PostCombinedAlertsV1"], "reason": "External automations replicate SOAR containment/RTR via Falcon REST APIs." }
+      ]
+    },
+    {
+      "id": "identity-dc-sensor-rbac-soar-api",
+      "name": "Identity Protection (ITDR) -> Domain Controller Sensor -> Falcon Management Host Groups/RBAC -> SOAR -> Identity APIs",
+      "triggerKeywords": ["Identity Protection", "ITDR", "MFA", "Domain Controller", "Active Directory", "Entra ID", "Okta", "Kerberoasting", "DCSync", "Conditional Access"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-cloud-identity-data-exposure",
+        "lead-edr-sensor-xiot",
+        "lead-secops-intel-governance",
+        "lead-ai-soar-foundry-platform",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-identity-protection-and-mfa",
+        "spec-doc-sensor-deployment-and-maintenance",
+        "spec-doc-falcon-management",
+        "spec-doc-fusion-soar",
+        "spec-api-identity-protection-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-identity-protection-and-mfa", "to": "spec-doc-sensor-deployment-and-maintenance", "sharedKeys": ["Domain Controller sensor", "aid", "Sensor Update Policy", "AD health"], "reason": "Falcon Identity Threat Protection requires active Falcon sensors / Identity sensor components on Domain Controllers." },
+        { "from": "spec-doc-sensor-deployment-and-maintenance", "to": "spec-doc-falcon-management", "sharedKeys": ["host_group_id", "CID", "RBAC role"], "reason": "DC host groups and Identity Administrator RBAC roles govern policy scoping and enforcement permissions." },
+        { "from": "spec-doc-identity-protection-and-mfa", "to": "spec-doc-fusion-soar", "sharedKeys": ["identity incident", "user_sid", "MFA challenge", "disable account"], "reason": "Automated MFA/account containment playbooks run through Fusion SOAR identity triggers and actions." },
+        { "from": "spec-doc-identity-protection-and-mfa", "to": "spec-api-identity-protection-apis", "sharedKeys": ["api_preempt_proxy_post_graphql", "/identity-protection/combined/graphql/v1"], "reason": "Programmatic querying and policy enforcement rely on Falcon Identity Protection GraphQL APIs." }
+      ]
+    },
+    {
+      "id": "cloud-k8s-operator-exposure-apis",
+      "name": "Cloud Security (CNAPP / Kubernetes) -> Falcon Operator Sensor Deployment -> Exposure Management -> Cloud APIs",
+      "triggerKeywords": ["Cloud Security", "CNAPP", "CSPM", "CWP", "Kubernetes", "Falcon Operator", "container", "Image Assessment", "ASPM", "Admission Control", "AWS", "Azure", "GCP"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-cloud-identity-data-exposure",
+        "lead-edr-sensor-xiot",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-cloud-security",
+        "spec-doc-sensor-deployment-and-maintenance",
+        "spec-doc-exposure-management",
+        "spec-api-cloud-security-apis",
+        "spec-api-sensor-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-cloud-security", "to": "spec-doc-sensor-deployment-and-maintenance", "sharedKeys": ["Falcon Operator", "FalconContainer", "DaemonSet", "cid", "provisioning_token"], "reason": "Kubernetes CWP and Admission Control depend on deploying Falcon Container/Node sensors via Falcon Operator or Helm." },
+        { "from": "spec-doc-cloud-security", "to": "spec-doc-exposure-management", "sharedKeys": ["CVE", "ExPRT.AI", "attack_path", "cloud_asset_id"], "reason": "Container and cloud VM vulnerabilities correlate with Falcon Spotlight and Attack Path Analysis in Exposure Management." },
+        { "from": "spec-doc-cloud-security", "to": "spec-api-cloud-security-apis", "sharedKeys": ["cloud_aws_registration", "kubernetes_protection", "admission_control_policies", "container_vulnerabilities"], "reason": "IaC/CI-CD onboarding and K8s policy automation rely on Cloud Security & Sensor APIs." }
+      ]
+    },
+    {
+      "id": "sensor-deployment-policy-governance-api",
+      "name": "Sensor Deployment -> Falcon Management (Host Groups, Flight Control) -> Endpoint Prevention -> Sensor & Admin APIs",
+      "triggerKeywords": ["Sensor Update Policy", "Content Update Policy", "Host Group", "Flight Control", "MSSP", "RFM", "Reduced Functionality Mode", "installation token", "CID"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-edr-sensor-xiot",
+        "lead-secops-intel-governance",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-sensor-deployment-and-maintenance",
+        "spec-doc-falcon-management",
+        "spec-doc-endpoint-security",
+        "spec-doc-tools-and-reference",
+        "spec-api-sensor-apis",
+        "spec-api-falcon-platform-administration-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-sensor-deployment-and-maintenance", "to": "spec-doc-falcon-management", "sharedKeys": ["host_group_id", "cid", "installation_token", "Flight Control"], "reason": "Sensor update policies and installation tokens bind to Host Groups and multi-CID Flight Control hierarchies." },
+        { "from": "spec-doc-sensor-deployment-and-maintenance", "to": "spec-doc-endpoint-security", "sharedKeys": ["RFM", "prevention_policy", "kernel compatibility"], "reason": "Sensors in Reduced Functionality Mode (RFM) limit Endpoint Security telemetry and prevention capabilities." },
+        { "from": "spec-doc-sensor-deployment-and-maintenance", "to": "spec-api-sensor-apis", "sharedKeys": ["sensor_update_policies", "content_update_policies", "sensor_download", "installation_tokens"], "reason": "Automated sensor deployment pipelines require Sensor Download, Installation Tokens, and Update Policy APIs." }
+      ]
+    },
+    {
+      "id": "endpoint-exclusions-investigation-fim",
+      "name": "Endpoint Security Exclusions & Prevention -> Event Investigation -> File Integrity Monitoring (FileVantage) -> Endpoint APIs",
+      "triggerKeywords": ["exclusion", "ML Exclusion", "IOA Exclusion", "Sensor Visibility Exclusion", "FileVantage", "FIM", "false positive", "Prevention Policy"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-edr-sensor-xiot",
+        "lead-siem-onum-events",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-endpoint-security",
+        "spec-doc-event-investigation",
+        "spec-doc-file-integrity-monitoring",
+        "spec-api-endpoint-security-apis",
+        "spec-api-file-integrity-monitoring-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-endpoint-security", "to": "spec-doc-event-investigation", "sharedKeys": ["pattern_id", "filepath", "sha256", "host_group_id"], "reason": "Creating safe ML/IOA/SV exclusions requires verifying detection telemetry in Event Investigation first." },
+        { "from": "spec-doc-endpoint-security", "to": "spec-doc-file-integrity-monitoring", "sharedKeys": ["Sensor Visibility Exclusion", "FileVantage rule group"], "reason": "Sensor Visibility Exclusions directly suppress FileVantage monitoring on excluded paths." },
+        { "from": "spec-doc-endpoint-security", "to": "spec-api-endpoint-security-apis", "sharedKeys": ["ml_exclusions", "ioa_exclusions", "sensor_visibility_exclusions", "custom_ioa"], "reason": "Exclusion governance-as-code uses dedicated Endpoint Security exclusion APIs." }
+      ]
+    },
+    {
+      "id": "charlotte-ai-guardian-aidr-siem",
+      "name": "Charlotte AI -> AI Detection and Response (AIDR) -> Falcon Guardian -> Next-Gen SIEM & CQL -> Charlotte APIs",
+      "triggerKeywords": ["Charlotte AI", "AIDR", "AI Detection and Response", "Falcon Guardian", "LLM", "prompt injection", "AI agent", "Agentic SOC"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-ai-soar-foundry-platform",
+        "lead-siem-onum-events",
+        "lead-secops-intel-governance",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-charlotte-ai",
+        "spec-doc-ai-detection-and-response",
+        "spec-doc-falcon-guardian",
+        "spec-doc-next-gen-siem",
+        "spec-doc-crowdstrike-query-language",
+        "spec-doc-audit-logs",
+        "spec-api-charlotte-ai-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-charlotte-ai", "to": "spec-doc-crowdstrike-query-language", "sharedKeys": ["CQL generation", "Agentic Investigation"], "reason": "Charlotte AI generates and executes CQL queries across Next-Gen SIEM and Event Investigation." },
+        { "from": "spec-doc-ai-detection-and-response", "to": "spec-doc-falcon-guardian", "sharedKeys": ["AgenticSessionId", "aid", "AIAgent", "MCP server", "skills"], "reason": "AIDR telemetry and Falcon Guardian jointly track deployed AI agents, tools, skills, and prompt risks." },
+        { "from": "spec-doc-charlotte-ai", "to": "spec-api-charlotte-ai-apis", "sharedKeys": ["agent_invocation", "agents", "skills"], "reason": "Custom integrations invoke Charlotte AI agents via Agentic Studio APIs." }
+      ]
+    },
+    {
+      "id": "third-party-connectors-onum-siem",
+      "name": "Third-Party Integrations -> Falcon Onum -> Next-Gen SIEM -> Foundry / Store -> Fusion SOAR APIs",
+      "triggerKeywords": ["Third-Party Integrations", "Data Connector", "syslog", "HEC", "ServiceNow", "Splunk", "CrowdStrike Store", "Foundry", "API Integration"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-siem-onum-events",
+        "lead-ai-soar-foundry-platform",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-third-party-integrations",
+        "spec-doc-falcon-onum",
+        "spec-doc-next-gen-siem",
+        "spec-doc-foundry",
+        "spec-doc-crowdstrike-store",
+        "spec-api-next-gen-siem-apis",
+        "spec-api-fusion-soar-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-third-party-integrations", "to": "spec-doc-next-gen-siem", "sharedKeys": ["data connector", "HEC token", "parser", "ingest"], "reason": "Third-party connectors ingest external telemetry into Next-Gen SIEM repositories." },
+        { "from": "spec-doc-third-party-integrations", "to": "spec-doc-falcon-onum", "sharedKeys": ["listener", "sink", "masking", "routing"], "reason": "High-volume syslog/API feeds are pre-filtered and normalized by Falcon Onum before SIEM ingestion." },
+        { "from": "spec-doc-foundry", "to": "spec-api-fusion-soar-apis", "sharedKeys": ["api_integrations", "faas_execution", "workflows"], "reason": "Custom Foundry apps extend Fusion SOAR with bespoke external API actions." }
+      ]
+    },
+    {
+      "id": "threat-intel-ioc-detection-investigation",
+      "name": "Counter Adversary Operations (Threat Intel) -> Custom IOCs -> Endpoint Security -> Event Investigation -> CAO APIs",
+      "triggerKeywords": ["Counter Adversary", "Threat Intel", "IOC", "Adversary", "FalconX", "Sandbox", "MalQuery", "Recon", "YARA", "SNORT"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-secops-intel-governance",
+        "lead-edr-sensor-xiot",
+        "lead-siem-onum-events",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-counter-adversary-operations",
+        "spec-doc-endpoint-security",
+        "spec-doc-event-investigation",
+        "spec-api-counter-adversary-operations-apis",
+        "spec-api-endpoint-security-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-counter-adversary-operations", "to": "spec-doc-endpoint-security", "sharedKeys": ["sha256", "domain", "ipv4", "indicator_create_v1", "custom_ioa"], "reason": "Threat intelligence IOCs operationalize into preventive Custom IOC blocking and IOA rules in Endpoint Security." },
+        { "from": "spec-doc-counter-adversary-operations", "to": "spec-doc-event-investigation", "sharedKeys": ["adversary_name", "malware_family", "threat_graph"], "reason": "Adversary attribution enriches detection triage in Event Investigation." },
+        { "from": "spec-doc-counter-adversary-operations", "to": "spec-api-counter-adversary-operations-apis", "sharedKeys": ["intel", "falconx_sandbox", "malquery", "recon"], "reason": "Automated threat enrichment pipelines consume CAO Swagger endpoints." }
+      ]
+    },
+    {
+      "id": "exposure-it-automation-remediation",
+      "name": "Exposure Management (Spotlight / Discover) -> IT Automation (Falcon for IT) -> Sensor Deployment -> Exposure & IT APIs",
+      "triggerKeywords": ["Spotlight", "Exposure Management", "vulnerability", "CVE", "Discover", "IT Automation", "Falcon for IT", "osquery", "remediation", "patch"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-cloud-identity-data-exposure",
+        "lead-edr-sensor-xiot",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-exposure-management",
+        "spec-doc-it-automation",
+        "spec-doc-sensor-deployment-and-maintenance",
+        "spec-api-exposure-management-apis",
+        "spec-api-it-automation-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-exposure-management", "to": "spec-doc-it-automation", "sharedKeys": ["cve_id", "aid", "app_name", "osquery"], "reason": "Spotlight vulnerability findings and Discover asset data feed targeted remediation scripts in Falcon for IT." },
+        { "from": "spec-doc-it-automation", "to": "spec-doc-sensor-deployment-and-maintenance", "sharedKeys": ["sensor prerequisites", "host_group_id"], "reason": "Falcon for IT script execution depends on healthy Falcon Sensor deployment and OS support." },
+        { "from": "spec-doc-exposure-management", "to": "spec-api-exposure-management-apis", "sharedKeys": ["combinedQueryVulnerabilities", "discover", "it_automation", "deployments"], "reason": "Automated vulnerability-to-patch orchestration uses Spotlight and IT Automation APIs." }
+      ]
+    },
+    {
+      "id": "dlp-browser-saas-identity",
+      "name": "Data Security (DLP) -> Browser Security -> Falcon Shield (SSPM) -> Identity Protection -> Data & Shield APIs",
+      "triggerKeywords": ["Data Security", "DLP", "Data Protection", "Browser Security", "Falcon Shield", "SSPM", "SaaS", "OAuth app", "exfiltration"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-cloud-identity-data-exposure",
+        "lead-edr-sensor-xiot",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-data-security",
+        "spec-doc-browser-security",
+        "spec-doc-falcon-shield",
+        "spec-doc-identity-protection-and-mfa",
+        "spec-doc-endpoint-security",
+        "spec-api-data-security-apis",
+        "spec-api-falcon-shield-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-data-security", "to": "spec-doc-browser-security", "sharedKeys": ["browser extension", "web egress", "GenAI upload", "Device Control"], "reason": "Data Protection web/GenAI egress controls coordinate with Browser Security and Endpoint Device Control." },
+        { "from": "spec-doc-falcon-shield", "to": "spec-doc-identity-protection-and-mfa", "sharedKeys": ["SaaS identity", "OAuth consent", "Okta", "Entra ID"], "reason": "SaaS misconfigurations and over-privileged OAuth apps in Falcon Shield correlate with Identity Protection risk scores." }
+      ]
+    },
+    {
+      "id": "mdr-audit-governance-console",
+      "name": "Managed Detection and Response (Falcon Complete) -> Falcon Management (RBAC) -> Audit Logs -> Console Views -> MDR APIs",
+      "triggerKeywords": ["Falcon Complete", "MDR", "OverWatch", "Audit Logs", "RBAC", "Main View", "CrowdScore", "New Experience", "Kestrel", "Message Center"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-secops-intel-governance",
+        "lead-edr-sensor-xiot",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-managed-detection-and-response",
+        "spec-doc-falcon-management",
+        "spec-doc-audit-logs",
+        "spec-doc-falcon-main-view",
+        "spec-doc-new-falcon-console-experience",
+        "spec-api-mdr-and-managed-threat-hunting-apis",
+        "spec-api-falcon-platform-administration-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-managed-detection-and-response", "to": "spec-doc-falcon-management", "sharedKeys": ["RTR permissions", "Host Groups", "Flight Control CID"], "reason": "Falcon Complete surgical remediation relies on proper Host Group boundaries and RTR/containment scope." },
+        { "from": "spec-doc-managed-detection-and-response", "to": "spec-doc-audit-logs", "sharedKeys": ["RTR audit", "actor", "operation", "Message Center"], "reason": "All MDR and administrative remediation actions are recorded in Audit Logs." }
+      ]
+    },
+    {
+      "id": "xiot-ot-exposure-siem-api",
+      "name": "XIoT Security (ICS/OT) -> Exposure Management (Discover) -> Sensor Deployment -> Next-Gen SIEM -> XIoT APIs",
+      "triggerKeywords": ["XIoT", "ICS", "OT", "industrial", "SCADA", "PLC", "LTV sensor", "unmanaged asset"],
+      "leadCoordinator": "crowdstrike-coordinator",
+      "involvedLeads": [
+        "lead-edr-sensor-xiot",
+        "lead-cloud-identity-data-exposure",
+        "lead-siem-onum-events",
+        "lead-api-swagger-architect"
+      ],
+      "requiredSpecialists": [
+        "spec-doc-xiot-security",
+        "spec-doc-exposure-management",
+        "spec-doc-sensor-deployment-and-maintenance",
+        "spec-doc-next-gen-siem",
+        "spec-api-xiot-security-apis"
+      ],
+      "correlationContracts": [
+        { "from": "spec-doc-xiot-security", "to": "spec-doc-exposure-management", "sharedKeys": ["discover_iot", "unmanaged asset", "CVE", "network topology"], "reason": "OT/ICS assets discovered by XIoT correlate with Exposure Management and Discover inventories." },
+        { "from": "spec-doc-xiot-security", "to": "spec-doc-next-gen-siem", "sharedKeys": ["OT alerts", "protocol telemetry", "CQL"], "reason": "Industrial protocol alerts and OT asset telemetry flow into Next-Gen SIEM for unified SOC visibility." }
+      ]
+    }
+  ]
+}

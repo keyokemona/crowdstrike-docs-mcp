@@ -28,6 +28,12 @@ export interface SupportCaseComment {
   rawText: string;
 }
 
+export interface SupportFreshnessInfo {
+  fetchedAt: string;
+  source: string;
+  cacheBypassed: true;
+}
+
 export interface SupportCaseDetail {
   id: string;
   caseNumber: string;
@@ -44,6 +50,7 @@ export interface SupportCaseDetail {
   comments: SupportCaseComment[];
   url: string;
   markdown: string;
+  freshness: SupportFreshnessInfo;
 }
 
 export interface SupportKbArticleItem {
@@ -61,6 +68,7 @@ export interface SupportKbArticleDetail {
   cloud?: string;
   publishedDate?: string;
   markdown: string;
+  freshness: SupportFreshnessInfo;
 }
 
 export interface SupportAuthStatusResult {
@@ -71,6 +79,7 @@ export interface SupportAuthStatusResult {
   openCasesCount?: number;
   closedCasesCount?: number;
   message: string;
+  freshness: SupportFreshnessInfo;
 }
 
 export class SupportPortalClient {
@@ -202,6 +211,14 @@ export class SupportPortalClient {
     });
   }
 
+  private buildFreshness(url: string): SupportFreshnessInfo {
+    return {
+      fetchedAt: new Date().toISOString(),
+      source: `${url} (live CDP, cache disabled)`,
+      cacheBypassed: true
+    };
+  }
+
   /**
    * Navigate a page and poll evaluate expression until non-null or timeout
    */
@@ -223,6 +240,14 @@ export class SupportPortalClient {
     });
 
     try {
+      // Disable browser network cache via CDP so Support Portal always returns live fresh data
+      try {
+        await this.sendCdp(ws, "Network.enable");
+        await this.sendCdp(ws, "Network.setCacheDisabled", { cacheDisabled: true });
+      } catch {
+        // Non-fatal if target does not support Network.setCacheDisabled
+      }
+
       // Navigate
       await this.sendCdp(ws, "Page.navigate", { url });
 
@@ -234,8 +259,14 @@ export class SupportPortalClient {
           awaitPromise: true
         });
 
-        if (evalRes?.result?.value !== undefined && evalRes?.result?.value !== null) {
-          return evalRes.result.value as T;
+        const value = evalRes?.result?.value;
+        if (value !== undefined && value !== null) {
+          if (typeof value === "object" && (value as any).__authRequired) {
+            throw new Error(
+              `⚠️ [CROWDSTRIKE_SUPPORT_AUTH_REQUIRED] Sessão do Support Portal (supportportal.crowdstrike.com) não autenticada ou expirada (redirecionado para ${(value as any).url || "/s/login/"}). Abra o portal no Chrome e selecione 'Login with Falcon'.`
+            );
+          }
+          return value as T;
         }
         await new Promise((r) => setTimeout(r, 600));
       }
@@ -250,6 +281,7 @@ export class SupportPortalClient {
    * Check authentication status on supportportal.crowdstrike.com
    */
   public async checkAuthStatus(): Promise<SupportAuthStatusResult> {
+    const targetUrl = `${SUPPORT_PORTAL_BASE}/s/cases`;
     try {
       const result = await this.navigateAndEvaluate<{
         authenticated: boolean;
@@ -259,7 +291,7 @@ export class SupportPortalClient {
         openCasesCount?: number;
         closedCasesCount?: number;
       }>(
-        `${SUPPORT_PORTAL_BASE}/s/cases`,
+        targetUrl,
         `(() => {
           const url = window.location.href;
           if (url.includes('/s/login/')) {
@@ -294,7 +326,7 @@ export class SupportPortalClient {
 
           return {
             authenticated: true,
-            userDisplayName: userDisplayName || 'Lucas Rizzardi',
+            userDisplayName: userDisplayName || undefined,
             activeUrl: url,
             openCasesCount: openCount,
             closedCasesCount: closedCount,
@@ -309,10 +341,12 @@ export class SupportPortalClient {
           authenticated: false,
           activeUrl: result.activeUrl,
           message:
-            "Sessão no CrowdStrike Customer Center (supportportal.crowdstrike.com) não autenticada. Abra o portal no navegador e selecione 'Login with Falcon'."
+            "Sessão no CrowdStrike Customer Center (supportportal.crowdstrike.com) não autenticada. Abra o portal no navegador e selecione 'Login with Falcon'.",
+          freshness: this.buildFreshness(targetUrl)
         };
       }
 
+      const displayLabel = result.userDisplayName || "usuário autenticado";
       return {
         authenticated: true,
         userDisplayName: result.userDisplayName,
@@ -320,12 +354,14 @@ export class SupportPortalClient {
         openCasesCount: result.openCasesCount,
         closedCasesCount: result.closedCasesCount,
         totalCasesCount: result.totalCasesCount,
-        message: `Autenticado com sucesso no Customer Center como "${result.userDisplayName}". Casos totais: ${result.totalCasesCount || 0} (${result.openCasesCount || 0} abertos, ${result.closedCasesCount || 0} fechados).`
+        message: `Autenticado com sucesso no Customer Center como "${displayLabel}". Casos totais: ${result.totalCasesCount || 0} (${result.openCasesCount || 0} abertos, ${result.closedCasesCount || 0} fechados).`,
+        freshness: this.buildFreshness(targetUrl)
       };
     } catch (err: any) {
       return {
         authenticated: false,
-        message: `Não foi possível verificar status do Support Portal: ${err.message}`
+        message: `Não foi possível verificar status do Support Portal: ${err.message}`,
+        freshness: this.buildFreshness(targetUrl)
       };
     }
   }
@@ -345,10 +381,15 @@ export class SupportPortalClient {
       filterApplied: string;
     };
     cases: SupportCaseItem[];
+    freshness: SupportFreshnessInfo;
   }> {
+    const casesUrl = `${SUPPORT_PORTAL_BASE}/s/cases`;
     const rawCases = await this.navigateAndEvaluate<any[]>(
-      `${SUPPORT_PORTAL_BASE}/s/cases`,
+      casesUrl,
       `(() => {
+        if (window.location.href.includes('/s/login/')) {
+          return { __authRequired: true, url: window.location.href };
+        }
         const el = document.querySelector('c-cdx_case-support-cases');
         const ct = el?.shadowRoot?.querySelector('c-cdx_custom-table');
         const dt = ct?.shadowRoot?.querySelector('lightning-datatable');
@@ -407,7 +448,8 @@ export class SupportPortalClient {
         closed: closedCount,
         filterApplied: statusFilter
       },
-      cases: filtered
+      cases: filtered,
+      freshness: this.buildFreshness(casesUrl)
     };
   }
 
@@ -440,6 +482,9 @@ export class SupportPortalClient {
     }>(
       detailUrl,
       `(() => {
+        if (window.location.href.includes('/s/login/')) {
+          return { __authRequired: true, url: window.location.href };
+        }
         const el = document.querySelector('c-cdx_case-details');
         if (!el || !el.shadowRoot) return null;
 
@@ -495,6 +540,10 @@ export class SupportPortalClient {
     const preferredTimeZone =
       raw.fields["Preferred_Working_Time_Zone__c"]?.replace(/^Preferred Working Time Zone\s*/i, "").trim() ||
       undefined;
+    const resolvedContactName =
+      cachedItem?.contactName ||
+      raw.fields["ContactId"]?.replace(/^Contact\s*/i, "").trim() ||
+      "Authenticated Customer";
 
     // Determine status
     let status = cachedItem?.status || "Open";
@@ -504,11 +553,21 @@ export class SupportPortalClient {
 
     const parsedComments: SupportCaseComment[] = raw.comments.map((c) => {
       let author = "CrowdStrike Support";
-      if (c.rawText.includes("Lucas Rizzardi •") || (c.rawText.startsWith("Hello") && c.rawText.includes("Lucas Rizzardi"))) {
-        author = "Lucas Rizzardi";
-      } else if (c.rawText.includes("To: Lucas Rizzardi") || c.rawText.includes("CrowdStrike Support")) {
+      if (
+        resolvedContactName !== "Authenticated Customer" &&
+        (c.rawText.includes(`${resolvedContactName} •`) ||
+          (c.rawText.startsWith("Hello") && c.rawText.includes(resolvedContactName)))
+      ) {
+        author = resolvedContactName;
+      } else if (
+        (resolvedContactName !== "Authenticated Customer" &&
+          c.rawText.includes(`To: ${resolvedContactName}`)) ||
+        c.rawText.includes("CrowdStrike Support")
+      ) {
         const supportMatch = c.rawText.match(/(?:Thank you,\s*([A-Za-z ]+)|([A-Za-z ]+)\s*•\s*\d)/);
-        author = supportMatch ? `CrowdStrike Support (${supportMatch[1] || supportMatch[2]})` : "CrowdStrike Support";
+        author = supportMatch
+          ? `CrowdStrike Support (${(supportMatch[1] || supportMatch[2]).trim()})`
+          : "CrowdStrike Support";
       }
 
       return {
@@ -549,11 +608,12 @@ export class SupportPortalClient {
       productTopic,
       cid,
       preferredTimeZone,
-      contactName: "Lucas Rizzardi",
+      contactName: resolvedContactName,
       commentsCount: parsedComments.length,
       comments: parsedComments,
       url: detailUrl,
-      markdown
+      markdown,
+      freshness: this.buildFreshness(detailUrl)
     };
   }
 
@@ -567,6 +627,7 @@ export class SupportPortalClient {
     query: string;
     totalResults: number;
     results: SupportKbArticleItem[];
+    freshness: SupportFreshnessInfo;
   }> {
     const tab = options?.tab || "All";
     const limit = options?.limit || 10;
@@ -579,8 +640,12 @@ export class SupportPortalClient {
     }>(
       searchUrl,
       `(() => {
+        if (window.location.href.includes('/s/login/')) {
+          return { __authRequired: true, url: window.location.href };
+        }
         const bodyText = document.body.innerText || '';
-        if (!bodyText.includes('Results') && !bodyText.includes('Result')) return null;
+        const isNoResults = bodyText.includes('No filters available') || bodyText.includes('No results') || bodyText.includes('0 results');
+        if (!bodyText.includes('Results') && !bodyText.includes('Result') && !isNoResults) return null;
 
         const deepLinks = [];
         const seenUrls = new Set();
@@ -601,12 +666,14 @@ export class SupportPortalClient {
         };
         traverse(document.body);
 
-        if (deepLinks.length === 0) return null;
+        if (deepLinks.length === 0 && !isNoResults) return null;
 
         let totalCount = deepLinks.length;
         const countMatch = bodyText.match(/Results\\s+\\d+-\\d+\\s+of\\s+([\\d,]+)/i);
         if (countMatch) {
           totalCount = parseInt(countMatch[1].replace(/,/g, ''), 10);
+        } else if (isNoResults) {
+          totalCount = 0;
         }
 
         return { totalCount, bodyText, deepLinks };
@@ -633,7 +700,8 @@ export class SupportPortalClient {
     return {
       query,
       totalResults: raw.totalCount || results.length,
-      results
+      results,
+      freshness: this.buildFreshness(searchUrl)
     };
   }
 
@@ -653,6 +721,9 @@ export class SupportPortalClient {
     }>(
       targetUrl,
       `(() => {
+        if (window.location.href.includes('/s/login/')) {
+          return { __authRequired: true, url: window.location.href };
+        }
         const art = document.querySelector('c-cdx_knowledge-article');
         if (!art || !art.shadowRoot) return null;
         const shadow = art.shadowRoot;
@@ -698,7 +769,8 @@ export class SupportPortalClient {
       solution,
       cloud,
       publishedDate,
-      markdown
+      markdown,
+      freshness: this.buildFreshness(targetUrl)
     };
   }
 }
